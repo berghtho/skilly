@@ -129,6 +129,7 @@ public sealed class SkillSetArchiveTests
     [InlineData(RootKind.AntigravityConfigSkills)]
     [InlineData(RootKind.GeminiSkills)]
     [InlineData(RootKind.AntigravityLegacySkills)]
+    [InlineData(RootKind.AntigravityCliSkills)]
     public void Existing_paths_in_any_discovery_root_are_skipped_and_preserved(RootKind kind)
     {
         using var source = new SetFixture(); using var receiver = new SetFixture();
