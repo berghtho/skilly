@@ -119,10 +119,24 @@ public sealed class InventoryScanner
         foreach (var directory in new DirectoryInfo(root.FullPath).EnumerateDirectories("*", enumerationOptions))
         {
             var isLink = directory.Attributes.HasFlag(FileAttributes.ReparsePoint);
+            if (!isLink && IsToolOwnedContainer(root, directory)) continue;
             found.Add(new Candidate(root, directory.Name, directory, isLink ? EntryKind.LinkEntry : EntryKind.RealFolder));
         }
 
         return found;
+    }
+
+    // Folders other tools keep inside Skill roots that are not Skills themselves, such as
+    // Codex's bundled `.system` Skills, Claude's `.trash`, and the Claude app's `synced`
+    // container (marked by a `.bucket-*` file). Reporting them as invalid Skills is noise,
+    // and Skilly must not offer to change them. A folder with its own SKILL.md is never skipped.
+    private static bool IsToolOwnedContainer(HarnessRoot root, DirectoryInfo directory)
+    {
+        if (File.Exists(Path.Combine(directory.FullName, "SKILL.md"))) return false;
+        if (directory.Name.StartsWith('.')) return true;
+        return root.Kind == RootKind.ClaudeSkills
+               && directory.Name.Equals("synced", StringComparison.OrdinalIgnoreCase)
+               && directory.EnumerateFiles(".bucket-*").Any();
     }
 
     private void AttachClaudeExposures(List<Candidate> links, Dictionary<string, Candidate> canonicalByPath)

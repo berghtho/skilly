@@ -98,6 +98,30 @@ public sealed class InventoryScannerTests : IDisposable
     }
 
     [Fact]
+    public void Skips_tool_owned_container_folders_but_keeps_real_and_broken_skills()
+    {
+        Directory.CreateDirectory(Path.Combine(_fixture.Root(".codex/skills/.system"), "imagegen"));
+        File.WriteAllText(Path.Combine(_fixture.Root(".codex/skills/.system"), ".codex-system-skills.marker"), "x");
+        _fixture.WriteSkill(".codex/skills/.system", "imagegen", "imagegen", "Bundled Codex Skill.");
+        Directory.CreateDirectory(_fixture.Root(".claude/skills/.trash/123/old"));
+        var synced = _fixture.Root(".claude/skills/synced");
+        _fixture.WriteSkill(".claude/skills/synced/account", "docs", "docs", "Synced Skill.");
+        File.WriteAllText(Path.Combine(synced, ".bucket-account"), "");
+        Directory.CreateDirectory(_fixture.Root(".agents/skills/synced"));
+        Directory.CreateDirectory(_fixture.Root(".agents/skills/empty"));
+        _fixture.WriteSkill(".agents/skills", ".dotted", ".dotted", "A Skill with its own SKILL.md is never skipped.");
+
+        var snapshot = new InventoryScanner().Scan(_fixture.Home);
+
+        Assert.DoesNotContain(snapshot.Entries, entry => entry.FolderName is ".system" or ".trash");
+        Assert.DoesNotContain(snapshot.Entries, entry => entry.FolderName == "synced" && entry.LocalPath.Contains(".claude"));
+        // Without the Claude bucket marker, or outside the Claude root, an empty folder is still reported.
+        Assert.Equal(InstallationHealth.InvalidMetadata, Assert.Single(snapshot.Entries, entry => entry.FolderName == "synced").Health);
+        Assert.Equal(InstallationHealth.InvalidMetadata, Assert.Single(snapshot.Entries, entry => entry.FolderName == "empty").Health);
+        Assert.Single(snapshot.Entries, entry => entry.FolderName == ".dotted");
+    }
+
+    [Fact]
     public void Keeps_malformed_metadata_visible_as_invalid_without_repairing_it()
     {
         _fixture.WriteRawFile(".agents/skills", "gamma", "---\nname: Gamma Display\n---\n\n# Gamma\n");
