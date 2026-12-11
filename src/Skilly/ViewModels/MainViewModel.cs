@@ -360,8 +360,9 @@ public sealed class MainViewModel : INotifyPropertyChanged
     private bool _apmReadinessProblem;
     private bool _hasProviderReadinessProblem;
     private bool _inspectionInProgress;
-    private bool _groupByLibrary;
-    private readonly HashSet<string> _collapsedLibraries = new(StringComparer.OrdinalIgnoreCase);
+    private bool _groupByLibrary = true;
+    // Libraries start collapsed; only the ones the user opens are remembered.
+    private readonly HashSet<string> _expandedLibraries = new(StringComparer.OrdinalIgnoreCase);
 
     public event PropertyChangedEventHandler? PropertyChanged;
 
@@ -374,7 +375,7 @@ public sealed class MainViewModel : INotifyPropertyChanged
     private GridLength _skillColumnWidth = new(1, GridUnitType.Star);
     private double _managementWidth = 150, _statusWidth = 180, _exposuresWidth = 100, _actionWidth = 96;
     public ObservableCollection<Infrastructure.OperationEntry> OperationHistory { get; } = [];
-    public bool ReviewUpdatesFirst { get; set; } = true;
+    public bool ReviewUpdatesFirst { get; set; }
     public bool MaintenanceBusy
     {
         get => _maintenanceBusy;
@@ -754,7 +755,7 @@ public sealed class MainViewModel : INotifyPropertyChanged
                 var header = new LibraryGroupRow(
                     group.Key.Length == 0 ? null : group.Key,
                     members,
-                    !_collapsedLibraries.Contains(group.Key),
+                    _expandedLibraries.Contains(group.Key),
                     OnLibraryExpansionChanged);
                 Rows.Add(header);
                 if (header.IsExpanded)
@@ -790,11 +791,11 @@ public sealed class MainViewModel : INotifyPropertyChanged
         var key = group.Key ?? string.Empty;
         if (group.IsExpanded)
         {
-            _collapsedLibraries.Remove(key);
+            _expandedLibraries.Add(key);
         }
         else
         {
-            _collapsedLibraries.Add(key);
+            _expandedLibraries.Remove(key);
         }
 
         ApplyView();
