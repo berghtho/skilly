@@ -111,24 +111,104 @@ public sealed class UpdatePreviewTests
     }
 
     [Fact]
-    public void Apm_preview_shows_added_Skills_but_blocks_membership_changes()
+    public void Apm_update_adds_Skills_the_library_now_ships()
     {
         using var fixture = new ApmProviderFixture();
         Directory.Delete(Path.Combine(fixture.SourceRoot, "skills", "beta"), true);
         var inspection = fixture.Provider.Inspect(ApmProviderFixture.Source).ValueOrThrow();
         fixture.Provider.Install(inspection, inspection.Skills).ValueOrThrow();
         fixture.WriteSkill("beta", "New package member.");
+        var record = CheckedApmRecord(fixture);
+
+        var preview = fixture.Provider.PreviewUpdate(record).ValueOrThrow();
+        Assert.True(preview.CanApply);
+        Assert.Contains(preview.Skills, skill => skill.Name == "beta" && skill.Files.All(file => file.Change == "Added"));
+        fixture.Provider.Update(record, preview: preview).ValueOrThrow();
+
         var state = fixture.StateStore.Load();
-        var record = Assert.Single(state.Records);
-        record.LatestCheck = Snapshot(fixture.Provider.Check(record).ValueOrThrow());
-        fixture.StateStore.Save(state);
+        Assert.Equal(["alpha", "beta"], state.Records.Select(item => Path.GetFileName(item.CanonicalPath)).Order());
+        Assert.All(state.Records, item => Assert.Equal(UpdateStatus.Current, item.LatestCheck!.Status));
+        Assert.True(Junction.IsJunctionTo(fixture.Claude("beta"), fixture.Canonical("beta")));
+        Assert.Null(state.PendingOperation);
+    }
+
+    [Fact]
+    public void Apm_update_removes_Skills_the_library_no_longer_ships()
+    {
+        using var fixture = new ApmProviderFixture();
+        var inspection = fixture.Provider.Inspect(ApmProviderFixture.Source).ValueOrThrow();
+        fixture.Provider.Install(inspection, inspection.Skills).ValueOrThrow();
+        Directory.Delete(Path.Combine(fixture.SourceRoot, "skills", "beta"), true);
+        fixture.WriteSkill("alpha", "Alpha v2.", "changed");
+        var record = CheckedApmRecord(fixture, "alpha");
+
+        var preview = fixture.Provider.PreviewUpdate(record).ValueOrThrow();
+        Assert.True(preview.CanApply);
+        Assert.Equal("Removed", preview.Skills.Single(skill => skill.Name == "beta").TargetRevision);
+        fixture.Provider.Update(record, preview: preview).ValueOrThrow();
+
+        var kept = Assert.Single(fixture.StateStore.Load().Records);
+        Assert.Equal("alpha", Path.GetFileName(kept.CanonicalPath));
+        Assert.Contains("changed", File.ReadAllText(Path.Combine(fixture.Canonical("alpha"), "SKILL.md")));
+        Assert.False(Directory.Exists(fixture.Canonical("beta")));
+        Assert.False(Directory.Exists(fixture.Claude("beta")));
+    }
+
+    [Fact]
+    public void Apm_update_that_adds_a_Skill_over_an_existing_folder_stays_blocked()
+    {
+        using var fixture = new ApmProviderFixture();
+        Directory.Delete(Path.Combine(fixture.SourceRoot, "skills", "beta"), true);
+        var inspection = fixture.Provider.Inspect(ApmProviderFixture.Source).ValueOrThrow();
+        fixture.Provider.Install(inspection, inspection.Skills).ValueOrThrow();
+        fixture.WriteSkill("beta", "New package member.");
+        Directory.CreateDirectory(fixture.Canonical("beta"));
+        File.WriteAllText(Path.Combine(fixture.Canonical("beta"), "SKILL.md"), "---\nname: beta\ndescription: Someone else's beta.\n---\n");
+        var record = CheckedApmRecord(fixture);
         var before = File.ReadAllBytes(fixture.StatePath);
+
         var preview = fixture.Provider.PreviewUpdate(record).ValueOrThrow();
         Assert.False(preview.CanApply);
-        Assert.Contains(preview.Skills, skill => skill.Name == "beta" && skill.Files.All(file => file.Change == "Added"));
+        Assert.Contains("beta", preview.Blocker);
+        Assert.Contains("Move or rename", preview.Blocker);
         Assert.False(fixture.Provider.Update(record, preview: preview).Succeeded);
         Assert.Equal(before, File.ReadAllBytes(fixture.StatePath));
+        Assert.Contains("Someone else's beta", File.ReadAllText(Path.Combine(fixture.Canonical("beta"), "SKILL.md")));
+    }
+
+    [Fact]
+    public void Failed_APM_membership_update_restores_the_previous_package()
+    {
+        using var fixture = new ApmProviderFixture();
+        Directory.Delete(Path.Combine(fixture.SourceRoot, "skills", "beta"), true);
+        var inspection = fixture.Provider.Inspect(ApmProviderFixture.Source).ValueOrThrow();
+        fixture.Provider.Install(inspection, inspection.Skills).ValueOrThrow();
+        fixture.WriteSkill("beta", "New package member.");
+        var record = CheckedApmRecord(fixture);
+        var preview = fixture.Provider.PreviewUpdate(record).ValueOrThrow();
+        var manifest = File.ReadAllBytes(fixture.ManifestPath);
+        var alpha = PayloadHasher.HashFolder(fixture.Canonical("alpha"));
+
+        fixture.Set("FAKE_APM_FAIL_OPERATION", "install");
+        var result = fixture.Provider.Update(record, preview: preview);
+
+        Assert.False(result.Succeeded);
+        Assert.Contains("restored", result.Diagnostics);
+        var state = fixture.StateStore.Load();
+        Assert.Null(state.PendingOperation);
+        Assert.Equal("alpha", Path.GetFileName(Assert.Single(state.Records).CanonicalPath));
+        Assert.Equal(manifest, File.ReadAllBytes(fixture.ManifestPath));
+        Assert.Equal(alpha, PayloadHasher.HashFolder(fixture.Canonical("alpha")));
+        Assert.True(Junction.IsJunctionTo(fixture.Claude("alpha"), fixture.Canonical("alpha")));
         Assert.False(Directory.Exists(fixture.Canonical("beta")));
+    }
+
+    private static ManagementRecord CheckedApmRecord(ApmProviderFixture fixture, string? folder = null)
+    {
+        var state = fixture.StateStore.Load();
+        foreach (var item in state.Records) item.LatestCheck = Snapshot(fixture.Provider.Check(item).ValueOrThrow());
+        fixture.StateStore.Save(state);
+        return state.Records.First(item => folder is null || Path.GetFileName(item.CanonicalPath) == folder);
     }
 
     [Fact]

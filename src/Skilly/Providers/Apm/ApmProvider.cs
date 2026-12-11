@@ -155,7 +155,15 @@ public sealed class ApmProvider(
         {
             var selections = records.Select(candidate => candidate.Provenance.ProviderSkillName)
                 .Where(name => !string.IsNullOrWhiteSpace(name)).Select(name => name!).ToList();
-            ApmClient.RequireExit(client.Install(record.Provenance.OriginalReference, selections, IsolatedEnvironment(root)), "Isolated APM update preview acquisition");
+            var subset = selections.Count > 0;
+            if (subset)
+            {
+                // A selected Skill the library no longer ships cannot be requested again; acquire the survivors.
+                var upstream = UpstreamSkillNames(record.Provenance.OriginalReference);
+                selections = selections.Where(upstream.Contains).ToList();
+            }
+            if (!subset || selections.Count > 0)
+                ApmClient.RequireExit(client.Install(record.Provenance.OriginalReference, selections, IsolatedEnvironment(root)), "Isolated APM update preview acquisition");
             var isolated = new ApmGlobalState(root);
             var canonical = Path.Combine(root, ".agents", "skills");
             var claude = Path.Combine(root, ".claude", "skills");
@@ -163,14 +171,16 @@ public sealed class ApmProvider(
                 throw new ProviderFailure("APM preview produced a separate Claude copy.");
             var targets = Directory.Exists(canonical) ? Directory.EnumerateDirectories(canonical).ToDictionary(path => Path.GetFileName(path), StringComparer.OrdinalIgnoreCase) : new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
             var names = records.Select(candidate => Path.GetFileName(candidate.CanonicalPath)).ToHashSet(StringComparer.OrdinalIgnoreCase);
-            var changedMembership = !names.SetEquals(targets.Keys);
+            var collisions = targets.Keys.Except(names, StringComparer.OrdinalIgnoreCase)
+                .Where(name => PathEntryExists(PathsFor(name).Canonical) || PathEntryExists(PathsFor(name).Claude))
+                .Order(StringComparer.OrdinalIgnoreCase).ToList();
             var previews = new List<SkillUpdatePreview>();
             foreach (var name in names.Union(targets.Keys, StringComparer.OrdinalIgnoreCase).Order(StringComparer.OrdinalIgnoreCase))
             {
                 var current = records.SingleOrDefault(candidate => string.Equals(Path.GetFileName(candidate.CanonicalPath), name, StringComparison.OrdinalIgnoreCase));
                 if (!targets.TryGetValue(name, out var path))
                 {
-                    previews.Add(new SkillUpdatePreview(current!.InstallationId, name, current.CanonicalPath, current.InstalledRevision, "Removed",
+                    previews.Add(new SkillUpdatePreview(current!.InstallationId, name, current.CanonicalPath, current.InstalledRevision, RemovedRevision,
                         current.InstalledPayloadHash, string.Empty, PreviewFiles.Compare(PreviewFiles.ReadFolder(current.CanonicalPath), [])));
                     continue;
                 }
@@ -184,12 +194,13 @@ public sealed class ApmProvider(
                 var files = PreviewFiles.ReadVerifiedFolder(path, hash);
                 previews.Add(current is not null
                     ? PreviewFiles.ForSkill(current, evidence.Revision, hash, files)
-                    : new SkillUpdatePreview("new:" + name, name, PathsFor(name).Canonical, "Not installed", evidence.Revision,
+                    : new SkillUpdatePreview(NewSkillPrefix + name, name, PathsFor(name).Canonical, "Not installed", evidence.Revision,
                         string.Empty, hash, PreviewFiles.Compare([], files)));
             }
             if (before != ReadOnlyFingerprint()) throw new ProviderFailure("APM preview changed user state. Update is blocked.");
             return new UpdatePreview("apm:" + record.Provenance.Repository, ApmClient.ProviderId, previews,
-                changedMembership ? "This APM update adds or removes Skills. Review the file changes; the current managed updater cannot safely reconcile this membership change, so Apply is blocked." : null);
+                collisions.Count == 0 ? null
+                    : $"This APM update adds {string.Join(", ", collisions)}, but a folder with that name already exists in .agents\\skills or .claude\\skills. Move or rename that folder, then update again.");
         }
         finally { DeleteDirectorySafe(root); }
     }
@@ -327,6 +338,8 @@ public sealed class ApmProvider(
         var packageRecords = PackageRecords(state, record.Provenance.Repository);
         var targetedIds = packageRecords.Select(candidate => candidate.InstallationId).ToHashSet(StringComparer.Ordinal);
         var startingFolders = CanonicalFolderNames();
+        if (preview is not null && preview.Skills.Any(IsMembershipChange))
+            return ReconcileMembershipCore(state, record, packageRecords, preview, cancellationToken);
         if (preview is not null)
         {
             if (!targetedIds.SetEquals(preview.Skills.Select(skill => skill.InstallationId)))
@@ -403,6 +416,179 @@ public sealed class ApmProvider(
             FailAndRestore(pending, snapshot, exception, "Update", startingRecords);
             throw;
         }
+    }
+
+    private const string NewSkillPrefix = "new:";
+    private const string RemovedRevision = "Removed";
+
+    private static bool IsMembershipChange(SkillUpdatePreview skill)
+        => skill.InstallationId.StartsWith(NewSkillPrefix, StringComparison.Ordinal) || skill.TargetRevision == RemovedRevision;
+
+    // The library added or removed Skills since install. `apm update` cannot change which Skills a
+    // package deploys, so reinstall the package with the reviewed Skill set inside one restorable mutation.
+    private ApmUpdateResult ReconcileMembershipCore(SkillyState state, ManagementRecord record, List<ManagementRecord> packageRecords,
+        UpdatePreview preview, CancellationToken cancellationToken)
+    {
+        foreach (var candidate in packageRecords) preview.VerifyStarting(candidate);
+        var existingIds = packageRecords.Select(candidate => candidate.InstallationId).ToHashSet(StringComparer.Ordinal);
+        if (!existingIds.SetEquals(preview.Skills.Where(skill => !skill.InstallationId.StartsWith(NewSkillPrefix, StringComparison.Ordinal)).Select(skill => skill.InstallationId)))
+            throw new ProviderFailure("The APM package membership changed after preview.");
+        var removed = packageRecords.Where(candidate => preview.Skills.Single(skill => skill.InstallationId == candidate.InstallationId).TargetRevision == RemovedRevision).ToList();
+        var kept = packageRecords.Except(removed).ToList();
+        var added = preview.Skills.Where(skill => skill.InstallationId.StartsWith(NewSkillPrefix, StringComparison.Ordinal)).ToList();
+        foreach (var skill in added)
+        {
+            var target = PathsFor(skill.Name);
+            if (!PathsEqual(target.Canonical, skill.LocalPath) || PathEntryExists(target.Canonical) || PathEntryExists(target.Claude))
+                throw new ProviderFailure($"'{target.Canonical}' or its Claude destination already exists. Collision blocks adding '{skill.Name}'.");
+        }
+        var subset = packageRecords.Any(candidate => !string.IsNullOrWhiteSpace(candidate.Provenance.ProviderSkillName));
+        var startingRecords = CloneRecords(state.Records);
+        var paths = AllApmPaths(state).Concat(added.Select(skill => PathsFor(skill.Name))).ToList();
+        var expectedFolders = CanonicalFolderNames();
+        expectedFolders.ExceptWith(removed.Select(candidate => Path.GetFileName(candidate.CanonicalPath)));
+        expectedFolders.UnionWith(added.Select(skill => skill.Name));
+        var pending = CreatePending(MutationType.Update, [.. existingIds], paths);
+        pending.TargetRevision = record.LatestCheck!.AvailableRevision;
+        pending.TargetContentIdentity = record.LatestCheck.AvailableContentIdentity;
+        state.PendingOperation = pending;
+        stateStore.Save(state);
+        var snapshot = ApmSnapshot.Create(pending.RecoveryDirectory!, _apmRoot, paths, CanonicalRoot(), log);
+        try
+        {
+            SavePhase(state, pending, PendingOperationPhase.SnapshotReady);
+            cancellationToken.ThrowIfCancellationRequested();
+            SavePhase(state, pending, PendingOperationPhase.MutationStarted);
+            var identity = record.Provenance.Repository;
+            ApmClient.RequireExit(client.Uninstall(identity), $"APM removal of '{identity}' before reconciling its Skill set");
+            if (_apm.ManifestDeclaresIdentity(identity)
+                || (File.Exists(_apm.LockPath) && (!File.Exists(_apm.ManifestPath) || _apm.ContainsIdentity(identity)))
+                || packageRecords.Any(candidate => PathEntryExists(candidate.CanonicalPath)))
+                throw new ProviderFailure("APM retained manifest, lock, or canonical package ownership after removal.");
+            cancellationToken.ThrowIfCancellationRequested();
+            if (kept.Count + added.Count > 0)
+            {
+                var selections = subset
+                    ? kept.Select(candidate => candidate.Provenance.ProviderSkillName).Where(name => !string.IsNullOrWhiteSpace(name)).Select(name => name!).ToList()
+                    : [];
+                ApmClient.RequireExit(client.Install(record.Provenance.OriginalReference, selections), $"APM reinstall of '{identity}' with its current Skill set");
+            }
+            cancellationToken.ThrowIfCancellationRequested();
+            if (!CanonicalFolderNames().SetEquals(expectedFolders))
+                throw new ProviderFailure("APM produced a different Skill set than the reviewed preview. The operation will be restored.");
+
+            foreach (var candidate in removed)
+            {
+                if (PathEntryExists(candidate.IntendedClaudeJunctionPath!)) Directory.Delete(candidate.IntendedClaudeJunctionPath!, false);
+                if (PathEntryExists(candidate.CanonicalPath) || PathEntryExists(candidate.IntendedClaudeJunctionPath!))
+                    throw new ProviderFailure($"Skilly could not remove '{Path.GetFileName(candidate.CanonicalPath)}', which the library no longer ships.");
+            }
+            foreach (var candidate in kept)
+            {
+                VerifyTopology(PathsForRecord(candidate));
+                VerifyTarget(preview, candidate.CanonicalPath, Path.GetFileName(candidate.CanonicalPath));
+            }
+            var template = packageRecords[0];
+            var newRecords = added.Select(skill =>
+            {
+                var target = PathsFor(skill.Name);
+                VerifyCanonicalWithoutClaude(target);
+                var evidence = VerifyTarget(preview, target.Canonical, skill.Name);
+                VerifyRequestedSource(ApmGlobalState.NormalizeSource(template.Provenance.OriginalReference), evidence);
+                Junction.Create(target.Claude, target.Canonical);
+                VerifyTopology(target);
+                return CreateMemberRecord(template, skill.Name, target, evidence, subset);
+            }).ToList();
+            VerifyUnchangedApmRecords(state, startingRecords, existingIds);
+
+            pending.AffectedInstallationIds = [.. existingIds, .. newRecords.Select(candidate => candidate.InstallationId)];
+            SavePhase(state, pending, PendingOperationPhase.Verified);
+            state.Records.RemoveAll(candidate => removed.Any(gone => gone.InstallationId == candidate.InstallationId));
+            state.Records.AddRange(newRecords);
+            RefreshAllApmEvidence(state);
+            foreach (var candidate in kept.Concat(newRecords))
+            {
+                candidate.LastOperationOutcome = newRecords.Contains(candidate) ? OperationOutcome.Installed : OperationOutcome.Updated;
+                candidate.LatestCheck = new CheckSnapshot
+                {
+                    Status = UpdateStatus.Current,
+                    InstalledRevision = candidate.InstalledRevision,
+                    AvailableRevision = candidate.InstalledRevision,
+                    AvailablePayloadHash = candidate.InstalledPayloadHash,
+                    AvailableContentIdentity = candidate.Provenance.SelectedContentIdentity,
+                    CheckedAt = DateTimeOffset.Now,
+                };
+            }
+            state.PendingOperation = null;
+            state.LastOperationNote = $"updated APM dependency '{identity}': {added.Count} Skill(s) added, {removed.Count} removed";
+            stateStore.Save(state);
+            VerifyPersisted(kept.Concat(newRecords).Select(candidate => candidate.InstallationId));
+            if (stateStore.Load().Records.Any(candidate => removed.Any(gone => gone.InstallationId == candidate.InstallationId)))
+                throw new ProviderFailure("Durable state retained a Skill the library no longer ships.");
+            snapshot.Cleanup();
+            var anchor = kept.Concat(newRecords).FirstOrDefault() ?? record;
+            return new ApmUpdateResult(anchor.InstallationId, kept.Count + newRecords.Count == 0 ? RemovedRevision : anchor.InstalledRevision);
+        }
+        catch (OperationCanceledException)
+        {
+            RetainCancellation(state, pending);
+            throw;
+        }
+        catch (Exception exception)
+        {
+            FailAndRestore(pending, snapshot, exception, "Update", startingRecords);
+            throw;
+        }
+    }
+
+    private ApmDependencyEvidence VerifyTarget(UpdatePreview preview, string path, string name)
+    {
+        preview.VerifyTarget(path, PayloadHasher.HashFolder(path));
+        var evidence = _apm.FindForSkill(name);
+        VerifyCanonicalOnly(evidence, home);
+        var expected = preview.Skills.Single(skill => PathsEqual(skill.LocalPath, path));
+        if (!string.Equals(evidence.Revision, expected.TargetRevision, StringComparison.OrdinalIgnoreCase))
+            throw new ProviderFailure("APM installed a different revision than the reviewed preview.");
+        return evidence;
+    }
+
+    private HashSet<string> UpstreamSkillNames(string source)
+    {
+        var inspection = Inspect(source);
+        if (!inspection.Succeeded) throw new ProviderFailure("Could not list the library's current Skills: " + inspection.Diagnostics);
+        return inspection.Value!.Skills.Select(skill => skill.Name).ToHashSet(StringComparer.Ordinal);
+    }
+
+    private ManagementRecord CreateMemberRecord(ManagementRecord template, string name, MutationPaths paths, ApmDependencyEvidence evidence, bool subset)
+    {
+        var hash = PayloadHasher.HashFolder(paths.Canonical);
+        return new ManagementRecord
+        {
+            InstallationId = Guid.NewGuid().ToString("N"),
+            CanonicalPath = Path.GetFullPath(paths.Canonical),
+            Provenance = new ProvenanceInfo
+            {
+                SourceProvider = ApmClient.ProviderId,
+                OriginalReference = template.Provenance.OriginalReference,
+                NormalizedSource = template.Provenance.NormalizedSource,
+                Host = SourceHost(evidence.RepositoryUrl),
+                Owner = string.Empty,
+                Repository = evidence.Identity,
+                SourceSkillPath = name,
+                TrackingRule = evidence.TrackingRule,
+                TrackingRuleKind = evidence.TrackingRuleKind,
+                ResolvedCommit = evidence.Revision,
+                SelectedContentIdentity = hash,
+                ProviderVersion = client.RequireSupportedVersion(),
+                ProviderSkillName = subset ? name : null,
+            },
+            IntendedClaudeJunctionPath = Path.GetFullPath(paths.Claude),
+            InstalledRevision = evidence.Revision,
+            InstalledPayloadHash = hash,
+            InstalledFileCount = Directory.EnumerateFiles(paths.Canonical, "*", SearchOption.AllDirectories).Count(),
+            ProviderEvidence = evidence.Evidence,
+            LastOperationOutcome = OperationOutcome.Installed,
+        };
     }
 
     private ApmManagedReinstallPlan PlanManagedReinstallCore(ManagementRecord requested)
