@@ -70,11 +70,23 @@ See which files were added, changed, or removed, then inspect the diff or either
 
 ![Update review showing a SKILL.md diff alongside the affected Skill and changed files](assets/skilly-update-preview.png)
 
+When an APM library adds or removes Skills, the update installs the new ones and removes the ones the library dropped; the review lists both. If a new Skill's name matches a folder you already have, that update stays blocked until you move or rename the folder.
+
 Locally modified content is protected from routine updates. Skilly checks the installed and available content again when applying, so a stale preview cannot silently authorize a different update. During a batch, **Stop after current** finishes the active provider operation and leaves the rest untouched.
 
 If an update or check fails, **Replace install** fetches a clean copy from the recorded source and shows the replacement paths before applying. It remains available after a failed check. Skills no longer listed upstream show an explanation and can be uninstalled; other Skills in the library can still update.
 
 Use **Hide Skill** in Skill details to hide an installation, including legacy Codex or Claude files. **Show hidden** starts off each launch; enable it to see hidden Skills and choose **Unhide Skill**. Hidden preferences persist locally. Hiding changes only the display; files, agent exposures, and updates continue unchanged.
+
+## Update without the window
+
+`Skilly.exe --headless` runs without a window, for scheduled tasks and scripts:
+
+1. Refreshes update checks for GitHub, skills, and Microsoft APM Skills.
+2. Applies every available update **without review**. Updates that a provider reports as blocked have no applicable change, so they are listed instead of applied.
+3. Rescans every agent's Skill folders and lists anything that needs attention, such as collisions, links an agent skips, or locally modified Skills.
+
+Results go to History, the log, and `%LOCALAPPDATA%\Skilly\headless-last-run.json`. Run it with `Start-Process Skilly.exe --headless -Wait -PassThru` to read the exit code: `0` success, `1` some updates failed, `2` Recovery Required (nothing changed), `3` Skilly is already open (nothing changed), `4` stopped by an unexpected error.
 
 ## Share Skill sets
 

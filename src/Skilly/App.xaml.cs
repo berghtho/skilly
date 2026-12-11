@@ -8,6 +8,7 @@ using Skilly.Providers;
 using Skilly.Skills;
 using Skilly.State;
 using Skilly.Providers.Apm;
+using Skilly.Headless;
 
 namespace Skilly;
 
@@ -23,6 +24,12 @@ public partial class App : Application
     {
         base.OnStartup(e);
         DispatcherUnhandledException += OnDispatcherUnhandledException;
+        var headless = e.Args.Any(static arg => string.Equals(arg, "--headless", StringComparison.OrdinalIgnoreCase));
+        if (headless)
+        {
+            // No window: stay alive until the headless run calls Shutdown with its exit code.
+            ShutdownMode = ShutdownMode.OnExplicitShutdown;
+        }
 
         SkillyPaths.EnsureApplicationDirectories();
         _log = new RollingLog(SkillyPaths.LogsDirectory);
@@ -35,12 +42,27 @@ public partial class App : Application
         {
             var refusal = MsixVirtualization.DescribeRefusal(hostPackage);
             _log.Error(refusal);
+            if (headless)
+            {
+                WriteToParentConsole(refusal);
+                Shutdown(HeadlessExitCode.Fatal);
+                return;
+            }
             MessageBox.Show(refusal, "Skilly", MessageBoxButton.OK, MessageBoxImage.Error);
             Shutdown(1);
             return;
         }
 
         _guard = new SingleInstanceGuard();
+        if (!_guard.IsPrimary && headless)
+        {
+            const string busy = "Skilly is already running for this user; the headless run changed nothing. Close Skilly and run it again.";
+            _log.Info(busy);
+            WriteToParentConsole(busy);
+            Shutdown(HeadlessExitCode.AlreadyRunning);
+            return;
+        }
+
         if (!_guard.IsPrimary)
         {
             var signaled = SingleInstanceGuard.TrySignalFocus();
@@ -49,7 +71,10 @@ public partial class App : Application
             return;
         }
 
-        StartFocusWatcher();
+        if (!headless)
+        {
+            StartFocusWatcher();
+        }
 
         var home = ResolveHome();
         var stateStore = new StateStore(_log);
@@ -95,6 +120,12 @@ public partial class App : Application
             }
         }
 
+        if (headless)
+        {
+            RunHeadless(recovery, githubProvider, skillsProvider, apmProvider, checkRunner, () => RefreshInventory());
+            return;
+        }
+
         var viewModel = new ViewModels.MainViewModel(new HiddenSkillsStore(System.IO.Path.Combine(SkillyPaths.ApplicationRoot, "hidden-skills.json")));
         viewModel.LoadInventory(RefreshInventory());
         if (recovery.Disposition == RecoveryDisposition.RecoveryRequired)
@@ -107,6 +138,71 @@ public partial class App : Application
         _mainWindow.Show();
         _ = RefreshProviderReadiness(viewModel, githubProvider, skillsProvider, apmProvider);
         _log.Info("Primary instance ready.");
+    }
+
+    private void RunHeadless(
+        RecoveryResult startupRecovery,
+        GitHubProvider githubProvider,
+        SkillsCliProvider skillsProvider,
+        ApmProvider apmProvider,
+        ProviderCheckRunner checkRunner,
+        Func<InventorySnapshot> scan)
+    {
+        var log = _log!;
+        log.Info("Headless run starting.");
+        var providers = new HeadlessProviders(
+            () => [githubProvider.GetReadiness(), skillsProvider.GetReadiness(), apmProvider.GetReadiness()],
+            token => checkRunner.Refresh(token),
+            scan,
+            record => record.Provenance.SourceProvider switch
+            {
+                "github" => githubProvider.PreviewUpdate(record),
+                "skills" => skillsProvider.PreviewUpdate(record),
+                ApmClient.ProviderId => apmProvider.PreviewUpdate(record),
+                _ => ProviderResult<UpdatePreview>.Failure("Unsupported update provider."),
+            },
+            (record, preview, token) =>
+            {
+                if (record.Provenance.SourceProvider == "github")
+                    return githubProvider.Update(record, token, preview);
+                if (record.Provenance.SourceProvider == "skills")
+                {
+                    var result = skillsProvider.Update(record, token, preview);
+                    return result.Succeeded
+                        ? ProviderResult<UpdateResult>.Success(new UpdateResult(result.Value!.InstallationId, result.Value.InstalledRevision), result.Diagnostics)
+                        : ProviderResult<UpdateResult>.Failure(result.Diagnostics);
+                }
+                var apm = apmProvider.Update(record, token, preview);
+                return apm.Succeeded
+                    ? ProviderResult<UpdateResult>.Success(new UpdateResult(apm.Value!.InstallationId, apm.Value.InstalledRevision), apm.Diagnostics)
+                    : ProviderResult<UpdateResult>.Failure(apm.Diagnostics);
+            },
+            () => startupRecovery.Disposition == RecoveryDisposition.RecoveryRequired ? startupRecovery.Message
+                : githubProvider.RecoveryRequired ? githubProvider.RecoveryDiagnostic
+                : skillsProvider.RecoveryRequired ? skillsProvider.RecoveryDiagnostic
+                : apmProvider.RecoveryRequired ? apmProvider.RecoveryDiagnostic
+                : null);
+        var history = new OperationHistoryStore(System.IO.Path.Combine(SkillyPaths.ApplicationRoot, "operation-history.json"));
+        var reportPath = System.IO.Path.Combine(SkillyPaths.ApplicationRoot, "headless-last-run.json");
+        Task.Run(() => new HeadlessRunner(providers, log, history).Run(_shutdown.Token)).ContinueWith(task =>
+        {
+            var report = task.Result;
+            try { HeadlessRunner.WriteReport(report, reportPath); }
+            catch (Exception exception) { log.Error("Writing the headless report failed.", exception); }
+            WriteToParentConsole($"{report.Summary} Report: {reportPath}");
+            Dispatcher.Invoke(() => Shutdown(report.ExitCode));
+        }, TaskScheduler.Default);
+    }
+
+    // Skilly is a Windows app, so it has no console of its own; reuse the caller's if there is one.
+    private static void WriteToParentConsole(string message)
+    {
+        if (NativeConsole.AttachConsole(NativeConsole.AttachParentProcess))
+        {
+            Console.Out.WriteLine();
+            Console.Out.WriteLine("Skilly: " + message);
+            Console.Out.Flush();
+        }
     }
 
     private static async Task RefreshProviderReadiness(
