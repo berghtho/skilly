@@ -248,6 +248,35 @@ public sealed class SkillsCliProviderTests
     }
 
     [Fact]
+    public void Update_succeeds_when_the_cli_switches_its_folder_hash_form_between_check_preview_and_update()
+    {
+        using var fixture = new SkillsCliProviderFixture();
+        var inspection = fixture.Provider.Inspect(SkillsCliProviderFixture.Source).ValueOrThrow();
+        fixture.Provider.Install(inspection, [inspection.Skills[0]]).ValueOrThrow();
+        var state = fixture.StateStore.Load();
+        var alpha = Assert.Single(state.Records);
+        fixture.WriteSkill("alpha", "Updated upstream.");
+
+        // Check sees the GitHub tree SHA form; preview and update fall back to the local hash form, as when rate limited.
+        fixture.Set("FAKE_SKILLS_FOLDER_HASH", "tree");
+        alpha.LatestCheck = Snapshot(fixture.Provider.Check(alpha).ValueOrThrow());
+        fixture.StateStore.Save(state);
+        Assert.Equal(40, alpha.LatestCheck.AvailableRevision!.Length);
+        fixture.Set("FAKE_SKILLS_FOLDER_HASH", null);
+        var preview = fixture.Provider.PreviewUpdate(alpha).ValueOrThrow();
+        Assert.True(preview.CanApply);
+
+        var result = fixture.Provider.Update(alpha, default, preview);
+
+        Assert.True(result.Succeeded, result.Diagnostics);
+        var updated = Assert.Single(fixture.StateStore.Load().Records);
+        Assert.Equal(UpdateStatus.Current, updated.LatestCheck!.Status);
+        Assert.Equal(alpha.LatestCheck.AvailablePayloadHash, PayloadHasher.HashFolder(updated.CanonicalPath));
+        Assert.Equal(new SkillsCliLock(fixture.ProviderLockPath).Read()["alpha"].SkillFolderHash, updated.InstalledRevision);
+        Assert.Contains("Updated upstream", File.ReadAllText(Path.Combine(updated.CanonicalPath, "SKILL.md")));
+    }
+
+    [Fact]
     public void Update_uses_the_recorded_source_when_the_cli_update_silently_skips_a_skill()
     {
         using var fixture = new SkillsCliProviderFixture();
