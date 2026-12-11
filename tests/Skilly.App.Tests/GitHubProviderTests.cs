@@ -594,7 +594,7 @@ public sealed class GitHubProviderTests
             "---\nname: local-skill\ndescription: Local inventory remains visible.\n---\n");
         fixture.FailAuthentication();
         var readiness = fixture.Provider.GetReadiness();
-        var viewModel = new MainViewModel();
+        var viewModel = new MainViewModel { GroupByLibrary = false };
         viewModel.LoadInventory(new InventoryScanner().Scan(fixture.Home, fixture.StateStore.Load()));
         viewModel.SetGitHubReadiness(readiness);
 
@@ -1009,7 +1009,7 @@ public sealed class GitHubProviderTests
             Path.Combine(fixture.FixtureRoot, "files", "skills", "alpha", "SKILL.md"),
             "\nChanged upstream.\n");
         new ProviderCheckRunner(fixture.Provider, fixture.StateStore).Refresh();
-        var viewModel = new MainViewModel();
+        var viewModel = new MainViewModel { GroupByLibrary = false };
 
         viewModel.LoadInventory(new InventoryScanner().Scan(fixture.Home, fixture.StateStore.Load()));
         viewModel.SelectedRow = Assert.IsType<InventoryRow>(Assert.Single(viewModel.Rows));

@@ -62,7 +62,7 @@ public sealed class SkillUsabilityUiTests
                     Exposures = Enum.GetValues<Harness>().ToDictionary(harness => harness, _ => HarnessExposure.None()),
                 };
                 var snapshot = new InventorySnapshot([entry], DateTimeOffset.Now);
-                var mainModel = new MainViewModel();
+                var mainModel = new MainViewModel { GroupByLibrary = false };
                 mainModel.LoadInventory(snapshot);
                 mainModel.SelectedRow = mainModel.Rows.OfType<InventoryRow>().Single();
                 var main = new MainWindow(github.Log, mainModel, github.Provider, skills.Provider, apm.Provider,
@@ -150,6 +150,7 @@ public sealed class SkillUsabilityUiTests
                 Assert.False((bool)selectionMethod.Invoke(main, [updateAction])!);
                 mainModel.MaintenanceBusy = false;
                 mainModel.GroupByLibrary = true;
+                foreach (var header in mainModel.Rows.OfType<LibraryGroupRow>().ToList()) header.IsExpanded = true;
                 mainModel.SelectedRow = mainModel.Rows.OfType<InventoryRow>().Single(row => row.Name == "diagnosing-bugs");
                 Render(main, "workbench-grouped.png");
                 mainModel.GroupByLibrary = false;
@@ -247,7 +248,7 @@ public sealed class SkillUsabilityUiTests
                 }
                 var beforeAdoption = PayloadHasher.HashFolder(adoption.CanonicalPath("alpha"));
                 var evidence = adoption.Provider.DiscoverAdoptions(adoptionInspection, new InventoryScanner().Scan(adoption.Home, adoption.StateStore.Load())).ValueOrThrow().Evidence;
-                var adoptModel = new MainViewModel();
+                var adoptModel = new MainViewModel { GroupByLibrary = false };
                 adoptModel.LoadInventory(new InventoryScanner().Scan(adoption.Home, adoption.StateStore.Load(), evidence));
                 var adoptWindow = new MainWindow(adoption.Log, adoptModel, adoption.Provider, skills.Provider, apm.Provider,
                     new ProviderCheckRunner(adoption.Provider, adoption.StateStore), _ => new InventoryScanner().Scan(adoption.Home, adoption.StateStore.Load()),
@@ -295,7 +296,7 @@ public sealed class SkillUsabilityUiTests
                 Assert.True(skillTitle.ActualWidth > 100 && skillTitle.ActualHeight > 10);
                 var importSelection = setWindow.SelectedIds;
                 setWindow.Close();
-                var receiverModel = new MainViewModel();
+                var receiverModel = new MainViewModel { GroupByLibrary = false };
                 receiverModel.LoadInventory(new InventoryScanner().Scan(setReceiver.Home));
                 var sharingMain = new MainWindow(github.Log, receiverModel, github.Provider, skills.Provider, apm.Provider,
                     new ProviderCheckRunner(github.Provider, github.StateStore), _ => new InventoryScanner().Scan(setReceiver.Home, receiverStore.Load()),
@@ -342,7 +343,7 @@ public sealed class SkillUsabilityUiTests
             new ProviderCheckRunner(github.Provider, github.StateStore).Refresh();
             var records = github.StateStore.Load().Records.OrderBy(record => record.CanonicalPath).ToList();
             if (!failDuringApply) File.AppendAllText(Path.Combine(records[0].CanonicalPath, "SKILL.md"), "\nLocal edit after Check.\n");
-            var model = new MainViewModel { ReviewUpdatesFirst = false };
+            var model = new MainViewModel { ReviewUpdatesFirst = false, GroupByLibrary = false };
             if (failDuringApply) model.PropertyChanged += (_, args) =>
             {
                 if (args.PropertyName == nameof(model.OperationProgress) && model.OperationProgress.StartsWith("Updating Skills"))

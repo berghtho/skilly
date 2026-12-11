@@ -178,7 +178,9 @@ public sealed class PackagedGitHubWorkflowTests(PackagedAppFixture fixture)
             Assert.False(Find(main, "Skilly.UpdateAll").Current.IsEnabled);
             // The library action must use its own recorded source, not the source-entry field.
             SetValue(Find(main, "Skilly.SourceReference"), "https://github.com/unrelated/other");
-            ((TogglePattern)Find(main, "Skilly.GroupByLibrary").GetCurrentPattern(TogglePattern.Pattern)).Toggle();
+            // Group by Library is on by default; only toggle if a saved state ever turns it off.
+            var groupToggle = (TogglePattern)Find(main, "Skilly.GroupByLibrary").GetCurrentPattern(TogglePattern.Pattern);
+            if (groupToggle.Current.ToggleState != ToggleState.On) groupToggle.Toggle();
 
             for (var attempt = 0; attempt < 2; attempt++)
             {

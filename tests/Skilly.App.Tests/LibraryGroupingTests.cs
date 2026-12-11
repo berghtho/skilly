@@ -35,6 +35,7 @@ public sealed class LibraryGroupingTests
             var model = new MainViewModel(store) { GroupByLibrary = true };
             var snapshot = Snapshot(Entry("alpha"), Entry("beta"));
             model.LoadInventory(snapshot);
+            ExpandAll(model);
             model.SelectedRow = model.Rows.OfType<InventoryRow>().Single(row => row.Name == "alpha");
             model.ToggleHidden(model.SelectedRow);
             Assert.Null(model.SelectedRow);
@@ -43,7 +44,7 @@ public sealed class LibraryGroupingTests
             Assert.Equal(2, model.AllEntries.Count);
             model.LoadInventory(snapshot);
             Assert.Single(model.Rows.OfType<InventoryRow>());
-            var restarted = new MainViewModel(store);
+            var restarted = new MainViewModel(store) { GroupByLibrary = false };
             restarted.LoadInventory(snapshot);
             Assert.False(restarted.ShowHidden);
             Assert.Single(restarted.Rows);
@@ -69,7 +70,7 @@ public sealed class LibraryGroupingTests
         update.LatestCheck = new CheckSnapshot { Status = UpdateStatus.UpdateAvailable, InstalledRevision = "v1", CheckedAt = DateTimeOffset.Now };
         var stale = Record("github", "acme", "toolbox", "github.com/acme/toolbox", "stale");
         stale.LatestCheck = new CheckSnapshot { Status = UpdateStatus.Current, InstalledRevision = "v1", CheckedAt = DateTimeOffset.Now, IsStale = true, Failure = "Network unavailable" };
-        var model = new MainViewModel();
+        var model = new MainViewModel { GroupByLibrary = false };
         model.LoadInventory(Snapshot(Entry("current", current), Entry("update", update), Entry("stale", stale), Entry("broken", health: InstallationHealth.ExposureProblem)));
         model.SortBy(InventorySortColumn.Status);
         Assert.Equal(["broken", "update", "stale", "current"], model.Rows.Cast<InventoryRow>().Select(row => row.Name));
@@ -88,7 +89,7 @@ public sealed class LibraryGroupingTests
     [Fact]
     public void Reload_refreshes_selected_segment_count_and_update_all_count_without_losing_filter()
     {
-        var model = new MainViewModel();
+        var model = new MainViewModel { GroupByLibrary = false };
         model.LoadInventory(Snapshot(Entry("alpha")));
         model.SelectedFilter = model.Filters.Single(filter => filter.Name == "Healthy");
         model.LoadInventory(Snapshot(Entry("alpha"), Entry("beta")));
@@ -124,6 +125,7 @@ public sealed class LibraryGroupingTests
             Entry("beta", Record("github", "acme", "toolbox", "github.com/acme/toolbox", "beta")),
             Entry("gamma", Record("apm", "contoso", "contoso.pack", "contoso.pack", "gamma")),
             Entry("delta")));
+        ExpandAll(viewModel);
 
         var rows = viewModel.Rows.ToList();
         Assert.Equal(7, rows.Count);
@@ -164,7 +166,7 @@ public sealed class LibraryGroupingTests
     [Fact]
     public void Library_refresh_is_disabled_during_inspection_maintenance_and_recovery()
     {
-        var model = new MainViewModel();
+        var model = new MainViewModel { GroupByLibrary = false };
         Assert.True(model.CanMaintainLibraries);
         model.InspectionInProgress = true;
         Assert.False(model.CanMaintainLibraries);
@@ -178,9 +180,24 @@ public sealed class LibraryGroupingTests
     }
 
     [Fact]
-    public void Collapsing_a_library_hides_member_rows_and_survives_inventory_reload()
+    public void New_view_model_groups_by_library_with_every_library_collapsed_and_skips_update_review()
     {
-        var viewModel = new MainViewModel { GroupByLibrary = true };
+        var viewModel = new MainViewModel();
+        viewModel.LoadInventory(Snapshot(
+            Entry("alpha", Record("github", "acme", "toolbox", "github.com/acme/toolbox", "alpha")),
+            Entry("gamma", Record("apm", "contoso", "contoso.pack", "contoso.pack", "gamma")),
+            Entry("delta")));
+
+        Assert.True(viewModel.GroupByLibrary);
+        Assert.False(viewModel.ReviewUpdatesFirst);
+        Assert.Equal(3, viewModel.Rows.Count);
+        Assert.All(viewModel.Rows, static row => Assert.False(Assert.IsType<LibraryGroupRow>(row).IsExpanded));
+    }
+
+    [Fact]
+    public void Expanding_a_library_shows_member_rows_and_survives_inventory_reload()
+    {
+        var viewModel = new MainViewModel();
         InventoryEntry[] entries =
         [
             Entry("alpha", Record("github", "acme", "toolbox", "github.com/acme/toolbox", "alpha")),
@@ -188,24 +205,31 @@ public sealed class LibraryGroupingTests
         ];
         viewModel.LoadInventory(Snapshot(entries));
 
-        var header = Assert.IsType<LibraryGroupRow>(viewModel.Rows[0]);
-        header.IsExpanded = false;
-
-        var collapsedHeader = Assert.IsType<LibraryGroupRow>(Assert.Single(viewModel.Rows));
-        Assert.False(collapsedHeader.IsExpanded);
+        var header = Assert.IsType<LibraryGroupRow>(Assert.Single(viewModel.Rows));
+        header.IsExpanded = true;
+        Assert.Equal(3, viewModel.Rows.Count);
 
         viewModel.LoadInventory(Snapshot(entries));
-        var reloadedHeader = Assert.IsType<LibraryGroupRow>(Assert.Single(viewModel.Rows));
-        Assert.False(reloadedHeader.IsExpanded);
-
-        reloadedHeader.IsExpanded = true;
+        var reloadedHeader = Assert.IsType<LibraryGroupRow>(viewModel.Rows[0]);
+        Assert.True(reloadedHeader.IsExpanded);
         Assert.Equal(3, viewModel.Rows.Count);
+
+        reloadedHeader.IsExpanded = false;
+        Assert.IsType<LibraryGroupRow>(Assert.Single(viewModel.Rows));
+    }
+
+    private static void ExpandAll(MainViewModel viewModel)
+    {
+        foreach (var header in viewModel.Rows.OfType<LibraryGroupRow>().ToList())
+        {
+            header.IsExpanded = true;
+        }
     }
 
     [Fact]
     public void Ungrouped_view_stays_flat()
     {
-        var viewModel = new MainViewModel();
+        var viewModel = new MainViewModel { GroupByLibrary = false };
         viewModel.LoadInventory(Snapshot(
             Entry("alpha", Record("github", "acme", "toolbox", "github.com/acme/toolbox", "alpha")),
             Entry("delta")));
