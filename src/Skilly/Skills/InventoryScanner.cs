@@ -49,6 +49,7 @@ public sealed class InventoryScanner
             HarnessRoot.Create(RootKind.AntigravityConfigSkills, home),
             HarnessRoot.Create(RootKind.GeminiSkills, home),
             HarnessRoot.Create(RootKind.AntigravityLegacySkills, home),
+            HarnessRoot.Create(RootKind.AntigravityCliSkills, home),
         };
 
         var candidates = new List<Candidate>();
@@ -207,14 +208,14 @@ public sealed class InventoryScanner
             detail = "Located under the deprecated Codex compatibility root.";
         }
 
-        if (candidate.Root.Kind == RootKind.GeminiSkills && health == InstallationHealth.Healthy)
+        if (candidate.Root.Kind is RootKind.GeminiSkills or RootKind.AntigravityCliSkills && health == InstallationHealth.Healthy)
         {
             detail = "Located under a root that only the Antigravity CLI reads; the Antigravity app does not.";
         }
 
         if (candidate.Root.Kind == RootKind.AntigravityLegacySkills && health == InstallationHealth.Healthy)
         {
-            detail = "Located under the legacy Antigravity root; the Antigravity CLI does not read it.";
+            detail = "Located under the legacy Antigravity root, which no Harness reads; Antigravity does not load this Skill.";
         }
 
         if (candidate.ClaudeExposure is { } claude)

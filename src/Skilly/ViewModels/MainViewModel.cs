@@ -37,7 +37,8 @@ public sealed class InventoryRow
             RootKind.CodexLegacySkills => ".codex\\skills (legacy)",
             RootKind.AntigravityConfigSkills => ".gemini\\config\\skills",
             RootKind.GeminiSkills => ".gemini\\skills (CLI only)",
-            RootKind.AntigravityLegacySkills => ".gemini\\antigravity\\skills (legacy)",
+            RootKind.AntigravityLegacySkills => ".gemini\\antigravity\\skills (legacy, not read)",
+            RootKind.AntigravityCliSkills => ".gemini\\antigravity-cli\\skills (CLI only)",
             _ => entry.RootKind.ToString(),
         };
         ExposuresSummary = $"{entry.Exposures.Values.Count(static value => IsExposed(value.State))} of {HarnessCount} harnesses exposed";

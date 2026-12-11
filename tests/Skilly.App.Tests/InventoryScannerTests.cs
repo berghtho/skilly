@@ -203,6 +203,7 @@ public sealed class InventoryScannerTests : IDisposable
         _fixture.WriteSkill(".gemini/config/skills", "iota", "iota", "Antigravity skill.");
         _fixture.WriteSkill(".gemini/skills", "kappa", "kappa", "Antigravity CLI skill.");
         _fixture.WriteSkill(".gemini/antigravity/skills", "lambda", "lambda", "Legacy Antigravity skill.");
+        _fixture.WriteSkill(".gemini/antigravity-cli/skills", "omicron", "omicron", "Antigravity CLI user skill.");
 
         var snapshot = new InventoryScanner().Scan(_fixture.Home);
 
@@ -220,8 +221,16 @@ public sealed class InventoryScannerTests : IDisposable
         Assert.Contains("only the Antigravity CLI", kappa.HealthDetail);
 
         var lambda = Assert.Single(snapshot.Entries, entry => entry.FolderName == "lambda");
-        Assert.Equal(ExposureState.Direct, lambda.Exposures[Harness.Antigravity].State);
+        Assert.Equal(RootKind.AntigravityLegacySkills, lambda.RootKind);
+        Assert.All(lambda.Exposures.Values, exposure => Assert.Equal(ExposureState.None, exposure.State));
         Assert.Contains("legacy", lambda.HealthDetail);
+
+        var omicron = Assert.Single(snapshot.Entries, entry => entry.FolderName == "omicron");
+        Assert.Equal(RootKind.AntigravityCliSkills, omicron.RootKind);
+        Assert.Equal(InstallationHealth.Healthy, omicron.Health);
+        Assert.Equal(ExposureState.Direct, omicron.Exposures[Harness.Antigravity].State);
+        Assert.Equal(ExposureState.None, omicron.Exposures[Harness.OpenCode].State);
+        Assert.Contains("only the Antigravity CLI", omicron.HealthDetail);
     }
 
     [Fact]

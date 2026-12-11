@@ -21,6 +21,7 @@ public enum RootKind
     AntigravityConfigSkills,
     GeminiSkills,
     AntigravityLegacySkills,
+    AntigravityCliSkills,
 }
 
 public sealed record HarnessRoot(RootKind Kind, string FullPath)
@@ -40,6 +41,7 @@ public sealed record HarnessRoot(RootKind Kind, string FullPath)
         RootKind.AntigravityConfigSkills => Path.Combine(".gemini", "config", "skills"),
         RootKind.GeminiSkills => Path.Combine(".gemini", "skills"),
         RootKind.AntigravityLegacySkills => Path.Combine(".gemini", "antigravity", "skills"),
+        RootKind.AntigravityCliSkills => Path.Combine(".gemini", "antigravity-cli", "skills"),
         _ => throw new ArgumentOutOfRangeException(nameof(kind)),
     };
 
@@ -50,7 +52,9 @@ public sealed record HarnessRoot(RootKind Kind, string FullPath)
         RootKind.CopilotSkills => [Harness.GitHubCopilot],
         RootKind.OpenCodeConfigSkills => [Harness.OpenCode],
         RootKind.CodexLegacySkills => [Harness.Codex],
-        RootKind.AntigravityConfigSkills or RootKind.GeminiSkills or RootKind.AntigravityLegacySkills => [Harness.Antigravity],
+        RootKind.AntigravityConfigSkills or RootKind.GeminiSkills or RootKind.AntigravityCliSkills => [Harness.Antigravity],
+        // Observed with agy 1.5.16 and 1.5.28: the legacy root is no longer read by any Harness.
+        RootKind.AntigravityLegacySkills => [],
         _ => [],
     };
 }
