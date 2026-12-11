@@ -195,7 +195,12 @@ void Install(string selected, string source)
             SourceUrl = source,
             SourceType = "git",
             SkillPath = $"skills/{folder}/SKILL.md",
-            SkillFolderHash = PayloadHasher.HashFolder(sourcePath),
+            // The real CLI writes a 40-hex GitHub tree SHA when its tree request succeeds and a
+            // 64-hex local hash when rate limited; FAKE_SKILLS_FOLDER_HASH=tree selects the former.
+            SkillFolderHash = Environment.GetEnvironmentVariable("FAKE_SKILLS_FOLDER_HASH") == "tree"
+                ? Convert.ToHexString(System.Security.Cryptography.SHA1.HashData(
+                    System.Text.Encoding.UTF8.GetBytes(PayloadHasher.HashFolder(sourcePath)))).ToLowerInvariant()
+                : PayloadHasher.HashFolder(sourcePath),
             InstalledAt = DateTimeOffset.Parse("2026-01-02T03:04:05Z"),
             UpdatedAt = DateTimeOffset.Parse("2026-01-02T03:04:05Z"),
         };

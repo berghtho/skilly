@@ -246,10 +246,14 @@ public sealed class SkillsCliProvider(
             RequireFreshUpdate(record);
             VerifyCurrentProviderEvidence(record);
             var target = AcquireReplacement(record, includePreview: true);
-            if (target.PayloadHash != record.LatestCheck!.AvailablePayloadHash || target.Evidence.SkillFolderHash != record.LatestCheck.AvailableRevision)
+            // Compare content only. The CLI records skillFolderHash as a GitHub tree SHA when its
+            // anonymous tree request succeeds and as a local SHA-256 when it is rate limited, so
+            // the same content can carry either form from one call to the next.
+            if (!string.Equals(target.PayloadHash, record.LatestCheck!.AvailablePayloadHash, StringComparison.OrdinalIgnoreCase))
                 throw new ProviderFailure("Source content changed after Check. Refresh checks before preview.");
             return new UpdatePreview("skills:" + record.InstallationId, "skills",
-                [PreviewFiles.ForSkill(record, target.Evidence.SkillFolderHash, target.PayloadHash, target.Files!)]);
+                // Pin the preview to the checked revision so a later Check still invalidates it.
+                [PreviewFiles.ForSkill(record, record.LatestCheck.AvailableRevision!, target.PayloadHash, target.Files!)]);
         }, "Read-only update preview ready.");
 
     public ProviderResult<SkillsCliUpdateResult> Update(ManagementRecord record, CancellationToken cancellationToken = default, UpdatePreview? preview = null)
@@ -399,13 +403,13 @@ public sealed class SkillsCliProvider(
             var evidence = FindLockEntry(_lock.Read(), name, Path.GetFileName(record.CanonicalPath));
             VerifySourceEvidence(record.Provenance.OriginalReference, evidence);
             var actualHash = PayloadHasher.HashFolder(record.CanonicalPath);
-            if (!string.Equals(actualHash, check.AvailablePayloadHash, StringComparison.OrdinalIgnoreCase)
-                || !string.Equals(evidence.SkillFolderHash, check.AvailableRevision, StringComparison.Ordinal))
+            // Payload only: skillFolderHash may switch between tree-SHA and SHA-256 form for unchanged content.
+            if (!string.Equals(actualHash, check.AvailablePayloadHash, StringComparison.OrdinalIgnoreCase))
             {
                 var unchanged = string.Equals(actualHash, startingRecord.InstalledPayloadHash, StringComparison.OrdinalIgnoreCase);
-                throw new ProviderFailure("Provider update did not produce the exact payload and lock evidence verified by Check. "
+                throw new ProviderFailure("Provider update did not produce the exact payload verified by Check. "
                     + (unchanged ? "The provider left the installed content unchanged. " : "The downloaded content differed from the checked version. ")
-                    + $"Expected revision {check.AvailableRevision}; provider returned {evidence.SkillFolderHash}. "
+                    + $"Expected content {check.AvailablePayloadHash}; provider produced {actualHash}. "
                     + "Refresh checks and review the update again, or use Replace install to fetch a clean copy. This is not evidence that the Skill was removed upstream.");
             }
 
