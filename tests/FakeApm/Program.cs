@@ -117,9 +117,14 @@ void Install(IReadOnlyList<string> selected, string requestedSource, bool explic
         return;
     }
     var revision = Revision(sourceRoot);
-    var lockText = new StringBuilder("lockfile_version: '1'\ngenerated_at: '2026-08-26T00:00:00Z'\napm_version: '0.28.0'\ndependencies:\n  - repo_url: ")
+    // APM 0.37+ writes lockfile_version 4 with manifest_targets, a per-package content_hash and a deployments section.
+    var v4 = Environment.GetEnvironmentVariable("FAKE_APM_LOCK_FORMAT") == "4";
+    var lockText = new StringBuilder(v4
+            ? "lockfile_version: '4'\napm_version: 0.40.2\nmanifest_targets:\n- copilot\ndependencies:\n  - repo_url: "
+            : "lockfile_version: '1'\ngenerated_at: '2026-08-26T00:00:00Z'\napm_version: '0.28.0'\ndependencies:\n  - repo_url: ")
         .Append(requestedSource).Append("\n    resolved_ref: main\n    resolved_commit: ").Append(revision)
         .Append("\n    package_type: skill_bundle\n");
+    if (v4) lockText.Append("    content_hash: sha256:").Append(new string('c', 64)).Append('\n');
     if (explicitSubset)
     {
         lockText.Append("    skill_subset:\n");
@@ -138,7 +143,17 @@ void Install(IReadOnlyList<string> selected, string requestedSource, bool explic
     {
         var hash = Convert.ToHexString(SHA256.HashData(File.ReadAllBytes(Path.Combine(canonicalRoot, name, "SKILL.md")))).ToLowerInvariant();
         if (Environment.GetEnvironmentVariable("FAKE_APM_BAD_HASH") == "1") hash = new string('0', 64);
-        lockText.Append("      .agents/skills/").Append(name).Append("/SKILL.md: ").Append(hash).Append('\n');
+        lockText.Append("      .agents/skills/").Append(name).Append("/SKILL.md: ").Append(v4 ? "sha256:" : string.Empty).Append(hash).Append('\n');
+    }
+    if (v4)
+    {
+        lockText.Append("deployments:\n");
+        foreach (var name in selected)
+        {
+            lockText.Append("- kind: project-relative\n  target: copilot\n  value: .agents/skills/").Append(name)
+                .Append("\n  runtime: null\n  scope: user\n  owners:\n  - ").Append(requestedSource)
+                .Append("\n  active_owner: ").Append(requestedSource).Append("\n  content_hash: null\n");
+        }
     }
     File.WriteAllText(Path.Combine(apmRoot, "apm.lock.yaml"), lockText.ToString());
 }

@@ -80,6 +80,54 @@ public sealed class ApmProviderFixture : IDisposable
 public sealed class ApmProviderTests
 {
     [Fact]
+    public void Apm_0_40_lockfile_version_4_supports_install_check_and_uninstall()
+    {
+        using var fixture = new ApmProviderFixture();
+        fixture.Set("FAKE_APM_VERSION", "0.40.2");
+        fixture.Set("FAKE_APM_LOCK_FORMAT", "4");
+        var inspection = fixture.Provider.Inspect(ApmProviderFixture.Source).ValueOrThrow();
+
+        fixture.Provider.Install(inspection, [inspection.Skills[0]]).ValueOrThrow();
+        var record = Assert.Single(fixture.StateStore.Load().Records);
+        Assert.Contains("lockfile_version: '4'", File.ReadAllText(fixture.LockPath));
+        Assert.Equal("0.40.2", record.Provenance.ProviderVersion);
+        Assert.Equal(UpdateStatus.Current, fixture.Provider.Check(record).ValueOrThrow().Status);
+
+        fixture.Provider.Uninstall(record).ValueOrThrow();
+        Assert.Empty(fixture.StateStore.Load().Records);
+        Assert.False(Directory.Exists(fixture.Canonical("alpha")));
+    }
+
+    [Fact]
+    public void Skills_installed_under_a_version_1_lock_keep_working_after_APM_0_40_migrates_it_to_version_4()
+    {
+        using var fixture = new ApmProviderFixture();
+        var inspection = fixture.Provider.Inspect(ApmProviderFixture.Source).ValueOrThrow();
+        fixture.Provider.Install(inspection, inspection.Skills).ValueOrThrow();
+        Assert.Contains("lockfile_version: '1'", File.ReadAllText(fixture.LockPath));
+
+        // Upgrading APM changes nothing until its next write, which rewrites the whole lock as version 4.
+        fixture.Set("FAKE_APM_VERSION", "0.40.2");
+        fixture.Set("FAKE_APM_LOCK_FORMAT", "4");
+        var state = fixture.StateStore.Load();
+        Assert.All(state.Records, record => Assert.Equal(UpdateStatus.Current, fixture.Provider.Check(record).ValueOrThrow().Status));
+        var alpha = state.Records.Single(record => Path.GetFileName(record.CanonicalPath) == "alpha");
+        fixture.WriteSkill("alpha", "Changed upstream.");
+        alpha.LatestCheck = LiveGateEvidence.Snapshot(fixture.Provider.Check(alpha).ValueOrThrow());
+        fixture.StateStore.Save(state);
+        fixture.Provider.Update(alpha).ValueOrThrow();
+
+        Assert.Contains("lockfile_version: '4'", File.ReadAllText(fixture.LockPath));
+        var records = fixture.StateStore.Load().Records;
+        Assert.Equal(2, records.Count);
+        Assert.All(records, record =>
+        {
+            Assert.Equal("0.40.2", record.Provenance.ProviderVersion);
+            Assert.Equal(UpdateStatus.Current, fixture.Provider.Check(record).ValueOrThrow().Status);
+        });
+    }
+
+    [Fact]
     public void All_five_operations_use_global_canonical_topology_and_reconcile_APM_and_Skilly_state()
     {
         using var fixture = new ApmProviderFixture();

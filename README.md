@@ -60,7 +60,7 @@ Skilly uses the tools already on your machine. You only need the prerequisites f
 | --- | --- |
 | **GitHub** | Git and GitHub CLI (`gh`), authenticated with `gh auth login`. Uses your existing access for private repositories. |
 | **skills** | Git, Node.js, npm, and npx. Skilly invokes the pinned `skills@1.11.0` CLI. |
-| **Microsoft APM** | The Microsoft `apm-cli` executable (`apm`) on your PATH. |
+| **Microsoft APM** | The Microsoft `apm-cli` executable (`apm`), 0.28.0 or newer, on your PATH. Tested with 0.40.2. Skilly reads lockfile versions 1, 2 and 4; APM 0.37 and newer rewrite the global lock as version 4 on their first install or update, and Skilly rebinds its records when that happens. |
 
 Skilly checks provider readiness and reports missing or incompatible tools. It does not install those prerequisites or store your source credentials.
 
