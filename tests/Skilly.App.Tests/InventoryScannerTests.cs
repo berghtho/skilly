@@ -107,7 +107,10 @@ public sealed class InventoryScannerTests : IDisposable
         var synced = _fixture.Root(".claude/skills/synced");
         _fixture.WriteSkill(".claude/skills/synced/account", "docs", "docs", "Synced Skill.");
         File.WriteAllText(Path.Combine(synced, ".bucket-account"), "");
-        Directory.CreateDirectory(_fixture.Root(".agents/skills/synced"));
+        var agentsSynced = _fixture.Root(".agents/skills/synced");
+        _fixture.WriteSkill(".agents/skills/synced/account", "xlsx", "xlsx", "Synced Skill.");
+        File.WriteAllText(Path.Combine(agentsSynced, ".bucket-account"), "");
+        Directory.CreateDirectory(_fixture.Root(".copilot/skills/synced"));
         Directory.CreateDirectory(_fixture.Root(".agents/skills/empty"));
         _fixture.WriteSkill(".agents/skills", ".dotted", ".dotted", "A Skill with its own SKILL.md is never skipped.");
 
@@ -115,7 +118,8 @@ public sealed class InventoryScannerTests : IDisposable
 
         Assert.DoesNotContain(snapshot.Entries, entry => entry.FolderName is ".system" or ".trash");
         Assert.DoesNotContain(snapshot.Entries, entry => entry.FolderName == "synced" && entry.LocalPath.Contains(".claude"));
-        // Without the Claude bucket marker, or outside the Claude root, an empty folder is still reported.
+        Assert.DoesNotContain(snapshot.Entries, entry => entry.FolderName == "synced" && entry.LocalPath.Contains(".agents"));
+        // Without the Claude bucket marker, or outside the Claude and canonical roots, an empty folder is still reported.
         Assert.Equal(InstallationHealth.InvalidMetadata, Assert.Single(snapshot.Entries, entry => entry.FolderName == "synced").Health);
         Assert.Equal(InstallationHealth.InvalidMetadata, Assert.Single(snapshot.Entries, entry => entry.FolderName == "empty").Health);
         Assert.Single(snapshot.Entries, entry => entry.FolderName == ".dotted");
