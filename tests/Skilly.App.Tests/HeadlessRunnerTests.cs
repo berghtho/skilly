@@ -95,6 +95,22 @@ public sealed class HeadlessRunnerTests : IDisposable
     }
 
     [Fact]
+    public void Harness_setup_problems_are_reported_before_installation_problems()
+    {
+        var (runner, _) = Runner(
+            [Entry("alpha", health: InstallationHealth.Collision, detail: "Duplicate.")],
+            setup: [new HarnessSetupProblem(Harness.Antigravity, @"C:\home\.gemini\config\skills.json", "skills.json is missing.")]);
+
+        var report = runner.Run();
+
+        Assert.Equal(HeadlessExitCode.Success, report.ExitCode);
+        Assert.Equal(2, report.HarnessProblems.Count);
+        var setup = report.HarnessProblems[0];
+        Assert.Equal(("(Antigravity setup)", "Antigravity", "skills.json is missing."), (setup.Skill, setup.Root, setup.Problem));
+        Assert.EndsWith("2 harness problem(s).", report.Summary);
+    }
+
+    [Fact]
     public void Report_is_written_as_json()
     {
         var (runner, _) = Runner([Entry("alpha")]);
@@ -110,13 +126,14 @@ public sealed class HeadlessRunnerTests : IDisposable
         Func<ManagementRecord, ProviderResult<UpdatePreview>>? preview = null,
         Func<ManagementRecord, UpdatePreview, ProviderResult<UpdateResult>>? apply = null,
         Func<string?>? recovery = null,
-        Func<CheckRefreshResult>? refresh = null)
+        Func<CheckRefreshResult>? refresh = null,
+        HarnessSetupProblem[]? setup = null)
     {
         var history = new OperationHistoryStore(Path.Combine(_root, "history.json"));
         var providers = new HeadlessProviders(
             () => [new ProviderReadiness(true, "github", "ready")],
             _ => refresh?.Invoke() ?? new CheckRefreshResult(entries.Count(entry => entry.ManagementRecord is not null), 0),
-            () => new InventorySnapshot(entries, DateTimeOffset.Now),
+            () => new InventorySnapshot(entries, DateTimeOffset.Now) { SetupProblems = setup ?? [] },
             preview ?? (record => ProviderResult<UpdatePreview>.Success(new UpdatePreview(record.InstallationId, "github",
                 [new SkillUpdatePreview(record.InstallationId, Path.GetFileName(record.CanonicalPath), record.CanonicalPath, "v1", "v2", "h1", "h2", [])]), "ok")),
             (record, plan, _) => apply?.Invoke(record, plan) ?? ProviderResult<UpdateResult>.Success(new UpdateResult(record.InstallationId, "v2"), "ok"),

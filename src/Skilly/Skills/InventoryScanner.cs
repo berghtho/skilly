@@ -13,7 +13,12 @@ public sealed record InventorySnapshot(IReadOnlyList<InventoryEntry> Entries, Da
     public int AttentionCount { get; } = Entries.Count(static entry => entry.NeedsAttention);
 
     public int UnmanagedCount { get; } = Entries.Count(static entry => entry.ManagementStatus == ManagementStatus.Unmanaged);
+
+    /// <summary>Harness configuration problems that keep Skills from loading but belong to no single Skill.</summary>
+    public IReadOnlyList<HarnessSetupProblem> SetupProblems { get; init; } = [];
 }
+
+public sealed record HarnessSetupProblem(Harness Harness, string Path, string Problem);
 
 public sealed class InventoryScanner
 {
@@ -98,7 +103,14 @@ public sealed class InventoryScanner
             entries.Add(BuildLinkEntry(link));
         }
 
-        return new InventorySnapshot(entries.OrderBy(entry => entry.FolderName, StringComparer.OrdinalIgnoreCase).ToList(), DateTimeOffset.Now);
+        var setupProblems = new List<HarnessSetupProblem>();
+        if (AntigravitySkillsManifest.Problem(home) is { } antigravity)
+            setupProblems.Add(new HarnessSetupProblem(Harness.Antigravity, AntigravitySkillsManifest.ManifestPath(home), antigravity));
+
+        return new InventorySnapshot(entries.OrderBy(entry => entry.FolderName, StringComparer.OrdinalIgnoreCase).ToList(), DateTimeOffset.Now)
+        {
+            SetupProblems = setupProblems,
+        };
     }
 
     private List<Candidate> EnumerateRoot(HarnessRoot root)

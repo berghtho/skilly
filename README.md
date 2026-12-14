@@ -84,7 +84,7 @@ Use **Hide Skill** in Skill details to hide an installation, including legacy Co
 
 1. Refreshes update checks for GitHub, skills, and Microsoft APM Skills.
 2. Applies every available update **without review**. Updates that a provider reports as blocked have no applicable change, so they are listed instead of applied.
-3. Rescans every agent's Skill folders and lists anything that needs attention, such as collisions, links an agent skips, or locally modified Skills.
+3. Rescans every agent's Skill folders and lists anything that needs attention, such as collisions, links an agent skips, or locally modified Skills. It also checks agent setup that hides every Skill. For example, Antigravity sessions started through an ACP host such as T3 Code read `~/.agents/skills` only when `~/.gemini/config/skills.json` lists it. The window shows the same setup problems in its status line.
 
 Results go to History, the log, and `%LOCALAPPDATA%\Skilly\headless-last-run.json`. Run it with `Start-Process Skilly.exe --headless -Wait -PassThru` to read the exit code: `0` success, `1` some updates failed, `2` Recovery Required (nothing changed), `3` Skilly is already open (nothing changed), `4` stopped by an unexpected error.
 
