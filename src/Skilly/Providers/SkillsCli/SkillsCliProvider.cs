@@ -22,8 +22,11 @@ public sealed class SkillsCliProvider(
     public string RecoveryDiagnostic => stateStore.RecoveryDiagnostic
                                         ?? "A pending skills provider mutation requires restart recovery.";
 
+    // A mutation left pending by a previous pin is still this provider's to restore.
     public bool OwnsPendingOperation(PendingOperation? pending)
-        => string.Equals(pending?.TargetProviderEvidence, SkillsCliClient.Package, StringComparison.Ordinal);
+        => pending?.TargetProviderEvidence is { } target
+           && target.StartsWith("skills@", StringComparison.Ordinal)
+           && SkillsCliClient.IsKnownVersion(target["skills@".Length..]);
 
     public RecoveryResult RecoverPendingOperation()
     {
@@ -756,9 +759,8 @@ public sealed class SkillsCliProvider(
         var name = record.Provenance.ProviderSkillName ?? Path.GetFileName(record.CanonicalPath);
         var evidence = FindLockEntry(entries, name, Path.GetFileName(record.CanonicalPath));
         VerifySourceEvidence(record.Provenance.OriginalReference, evidence);
-        if (!string.Equals(evidence.Evidence, record.ProviderEvidence, StringComparison.Ordinal)
-            || !string.Equals(evidence.SkillFolderHash, record.InstalledRevision, StringComparison.Ordinal)
-            || !string.Equals(record.Provenance.ProviderVersion, SkillsCliClient.Version, StringComparison.Ordinal))
+        if (!evidence.MatchesRecorded(record.Provenance.ProviderVersion, record.ProviderEvidence)
+            || !string.Equals(evidence.SkillFolderHash, record.InstalledRevision, StringComparison.Ordinal))
         {
             throw new ProviderFailure("Current provider lock evidence no longer matches recorded Provenance; mutation and Check are blocked.");
         }

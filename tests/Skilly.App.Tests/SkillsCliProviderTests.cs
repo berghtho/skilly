@@ -277,6 +277,66 @@ public sealed class SkillsCliProviderTests
     }
 
     [Fact]
+    public void Skills_recorded_under_the_previous_pin_still_check_and_update_and_move_to_the_current_pin()
+    {
+        using var fixture = new SkillsCliProviderFixture();
+        var inspection = fixture.Provider.Inspect(SkillsCliProviderFixture.Source).ValueOrThrow();
+        fixture.Provider.Install(inspection, [inspection.Skills[0]]).ValueOrThrow();
+        var state = fixture.StateStore.Load();
+        var alpha = Assert.Single(state.Records);
+        var entry = new SkillsCliLock(fixture.ProviderLockPath).Read()["alpha"];
+        alpha.Provenance.ProviderVersion = "1.5.23";
+        alpha.ProviderEvidence = entry.EvidenceFor("1.5.23");
+        fixture.StateStore.Save(state);
+        fixture.WriteSkill("alpha", "Updated upstream.");
+
+        alpha.LatestCheck = Snapshot(fixture.Provider.Check(alpha).ValueOrThrow());
+        fixture.StateStore.Save(state);
+        Assert.Equal(UpdateStatus.UpdateAvailable, alpha.LatestCheck.Status);
+        var result = fixture.Provider.Update(alpha, default, fixture.Provider.PreviewUpdate(alpha).ValueOrThrow());
+
+        Assert.True(result.Succeeded, result.Diagnostics);
+        var updated = Assert.Single(fixture.StateStore.Load().Records);
+        Assert.Equal(SkillsCliClient.Version, updated.Provenance.ProviderVersion);
+        Assert.StartsWith($"skills@{SkillsCliClient.Version}:alpha:", updated.ProviderEvidence);
+    }
+
+    [Fact]
+    public void Evidence_claiming_an_unknown_provider_version_still_blocks_Check()
+    {
+        using var fixture = new SkillsCliProviderFixture();
+        var inspection = fixture.Provider.Inspect(SkillsCliProviderFixture.Source).ValueOrThrow();
+        fixture.Provider.Install(inspection, [inspection.Skills[0]]).ValueOrThrow();
+        var state = fixture.StateStore.Load();
+        var alpha = Assert.Single(state.Records);
+        var entry = new SkillsCliLock(fixture.ProviderLockPath).Read()["alpha"];
+        alpha.Provenance.ProviderVersion = "0.9.0";
+        alpha.ProviderEvidence = entry.EvidenceFor("0.9.0");
+        fixture.StateStore.Save(state);
+
+        var check = fixture.Provider.Check(alpha);
+
+        Assert.False(check.Succeeded);
+        Assert.Contains("no longer matches recorded Provenance", check.Diagnostics);
+    }
+
+    [Fact]
+    public void Global_inventory_ignores_lock_entries_the_cli_lists_as_missing()
+    {
+        using var fixture = new SkillsCliProviderFixture();
+        var inspection = fixture.Provider.Inspect(SkillsCliProviderFixture.Source).ValueOrThrow();
+        fixture.Provider.Install(inspection, inspection.Skills).ValueOrThrow();
+        var beta = fixture.StateStore.Load().Records.Single(record => record.Provenance.ProviderSkillName == "beta");
+        Directory.Delete(beta.IntendedClaudeJunctionPath!);
+        Directory.Delete(beta.CanonicalPath, recursive: true);
+        var alpha = fixture.StateStore.Load().Records.Single(record => record.Provenance.ProviderSkillName == "alpha");
+
+        var check = fixture.Provider.Check(alpha);
+
+        Assert.True(check.Succeeded, check.Diagnostics);
+    }
+
+    [Fact]
     public void Update_uses_the_recorded_source_when_the_cli_update_silently_skips_a_skill()
     {
         using var fixture = new SkillsCliProviderFixture();
@@ -316,9 +376,9 @@ public sealed class SkillsCliProviderTests
         Assert.True(Junction.IsJunctionTo(fixture.Claude("alpha"), fixture.Canonical("alpha")));
         var record = Assert.Single(fixture.StateStore.Load().Records);
         Assert.Equal("skills", record.Provenance.SourceProvider);
-        Assert.Equal("1.5.23", record.Provenance.ProviderVersion);
+        Assert.Equal("1.11.0", record.Provenance.ProviderVersion);
         Assert.Equal("alpha", record.Provenance.ProviderSkillName);
-        Assert.Contains("skills@1.5.23", record.ProviderEvidence);
+        Assert.Contains("skills@1.11.0", record.ProviderEvidence);
 
         var installedHash = PayloadHasher.HashFolder(record.CanonicalPath);
         var stateBeforeCheck = File.ReadAllBytes(fixture.StatePath);
@@ -359,12 +419,12 @@ public sealed class SkillsCliProviderTests
         Assert.All(invocations.Where(static args => args.Length > 1), static args =>
         {
             Assert.Equal("--yes", args[0]);
-            Assert.Equal("skills@1.5.23", args[1]);
+            Assert.Equal("skills@1.11.0", args[1]);
             Assert.DoesNotContain("skills@latest", args);
         });
         var exactAdd = new[]
         {
-            "--yes", "skills@1.5.23", "add", SkillsCliProviderFixture.Source, "--global", "--yes", "--skill", "alpha",
+            "--yes", "skills@1.11.0", "add", SkillsCliProviderFixture.Source, "--global", "--yes", "--skill", "alpha",
             "--agent", "opencode", "--agent", "codex", "--agent", "claude-code", "--agent", "github-copilot",
         };
         Assert.Contains(invocations, args => args.SequenceEqual(exactAdd));
@@ -615,7 +675,7 @@ public sealed class SkillsCliProviderTests
         viewModel.SetSkillsReadiness(fixture.Provider.GetReadiness());
 
         Assert.True(viewModel.HasProviderReadinessProblem);
-        Assert.Contains("skills@1.5.23 provider unavailable", viewModel.ProviderReadiness);
+        Assert.Contains("skills@1.11.0 provider unavailable", viewModel.ProviderReadiness);
         Assert.Single(viewModel.Rows);
         Assert.True(viewModel.MutationsAllowed);
     }
