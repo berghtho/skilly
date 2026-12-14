@@ -376,7 +376,7 @@ public sealed class InventoryScannerTests : IDisposable
 
         Assert.Equal("Verified Adoption Available", row.Management);
         Assert.True(row.CanAdopt);
-        Assert.Equal("skills@1.5.23 - acme/library", row.Provenance);
+        Assert.Equal("skills@1.11.0 - acme/library", row.Provenance);
         Assert.Equal("https://github.com/acme/library.git", row.Source);
         Assert.Equal("skills/alpha", row.SourceSkillPath);
     }

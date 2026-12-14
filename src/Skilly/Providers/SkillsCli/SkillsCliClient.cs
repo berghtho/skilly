@@ -6,12 +6,20 @@ using Skilly.Infrastructure;
 
 namespace Skilly.Providers.SkillsCli;
 
-public sealed record SkillsCliListedSkill(string Name, string Path, string Scope, string? Source, string? SourceUrl, string? SourceType);
+public sealed record SkillsCliListedSkill(string Name, string? Path, string Scope, string? Source, string? SourceUrl, string? SourceType,
+    string? Status = null);
 
 public sealed class SkillsCliClient
 {
-    public const string Version = "1.5.23";
-    public const string Package = "skills@1.5.23";
+    public const string Version = "1.11.0";
+    public const string Package = "skills@1.11.0";
+
+    // Pins Skilly used before. Their lock evidence stays valid until the next provider
+    // mutation rewrites it with the current pin, so raising the pin blocks no Skill.
+    public static readonly IReadOnlyList<string> PreviousVersions = ["1.5.23"];
+
+    public static bool IsKnownVersion(string? version)
+        => string.Equals(version, Version, StringComparison.Ordinal) || PreviousVersions.Contains(version, StringComparer.Ordinal);
     public static readonly Version MinimumNodeVersion = new(22, 20, 0);
 
     private static readonly string[] HarnessArguments =
@@ -101,10 +109,16 @@ public sealed class SkillsCliClient
         RequireExit(result, "Global provider inventory");
         try
         {
-            return JsonSerializer.Deserialize<List<SkillsCliListedSkill>>(
-                       result.StandardOutput,
-                       new JsonSerializerOptions { PropertyNameCaseInsensitive = true })
-                   ?? throw new JsonException("The JSON result was null.");
+            var listed = JsonSerializer.Deserialize<List<SkillsCliListedSkill>>(
+                             result.StandardOutput,
+                             new JsonSerializerOptions { PropertyNameCaseInsensitive = true })
+                         ?? throw new JsonException("The JSON result was null.");
+            // Since 1.7.5 the CLI also lists lock entries whose folder is gone, as "missing"
+            // with no path. They are not installations.
+            return listed
+                .Where(static skill => !string.IsNullOrWhiteSpace(skill.Path)
+                                       && !string.Equals(skill.Status, "missing", StringComparison.OrdinalIgnoreCase))
+                .ToList();
         }
         catch (JsonException exception)
         {

@@ -26,7 +26,7 @@ if (args is ["--version"])
     return 0;
 }
 
-if (args.Length < 3 || args[0] != "--yes" || args[1] != "skills@1.5.23")
+if (args.Length < 3 || args[0] != "--yes" || args[1] != "skills@1.11.0")
 {
     Console.Error.WriteLine("FakeSkills requires the exact pinned npx package arguments.");
     return 2;
@@ -41,7 +41,7 @@ if (command == Environment.GetEnvironmentVariable("FAKE_SKILLS_DELAY_COMMAND"))
 if (command == "--version")
 {
     if (ShouldFail("readiness")) return 17;
-    Console.WriteLine(Environment.GetEnvironmentVariable("FAKE_SKILLS_PROVIDER_VERSION") ?? "1.5.23");
+    Console.WriteLine(Environment.GetEnvironmentVariable("FAKE_SKILLS_PROVIDER_VERSION") ?? "1.11.0");
     return 0;
 }
 
@@ -157,10 +157,24 @@ if (command == "list" && args.Contains("--global", StringComparer.Ordinal) && ar
                     source = match.Value?.Source,
                     sourceUrl = match.Value?.SourceUrl,
                     sourceType = match.Value?.SourceType,
+                    status = match.Key is null ? "untracked" : "tracked",
                 };
             }).ToList()
         : [];
-    Console.WriteLine(JsonSerializer.Serialize(listed));
+    // Since skills 1.7.5, lock entries without an installed folder are listed as missing, with no path.
+    var missing = entries
+        .Where(entry => !Directory.Exists(Path.Combine(canonicalRoot, Sanitize(entry.Key))))
+        .Select(entry => new
+        {
+            name = entry.Key,
+            path = (string?)null,
+            scope = "global",
+            source = entry.Value.Source,
+            sourceUrl = entry.Value.SourceUrl,
+            sourceType = entry.Value.SourceType,
+            status = "missing",
+        });
+    Console.WriteLine(JsonSerializer.Serialize(listed.Select(item => new { item.name, path = (string?)item.path, item.scope, item.source, item.sourceUrl, item.sourceType, item.status }).Concat(missing)));
     return 0;
 }
 

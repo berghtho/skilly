@@ -59,7 +59,7 @@ Skilly uses the tools already on your machine. You only need the prerequisites f
 | Provider | Prerequisites |
 | --- | --- |
 | **GitHub** | Git and GitHub CLI (`gh`), authenticated with `gh auth login`. Uses your existing access for private repositories. |
-| **skills** | Git, Node.js, npm, and npx. Skilly invokes the pinned `skills@1.5.23` CLI. |
+| **skills** | Git, Node.js, npm, and npx. Skilly invokes the pinned `skills@1.11.0` CLI. |
 | **Microsoft APM** | The Microsoft `apm-cli` executable (`apm`) on your PATH. |
 
 Skilly checks provider readiness and reports missing or incompatible tools. It does not install those prerequisites or store your source credentials.

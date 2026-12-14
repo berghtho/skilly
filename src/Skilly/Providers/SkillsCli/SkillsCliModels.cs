@@ -61,15 +61,19 @@ public sealed record SkillsCliLockEntry(
             ? SkillPath.Replace('\\', '/')[..^"/SKILL.md".Length]
             : SkillPath.Replace('\\', '/');
 
-    public string Evidence
+    public string Evidence => EvidenceFor(SkillsCliClient.Version);
+
+    public string EvidenceFor(string providerVersion)
     {
-        get
-        {
-            var fields = string.Join('\n', Name, Source, SourceUrl, SourceType, Ref, SkillPath, SkillFolderHash);
-            var digest = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(fields))).ToLowerInvariant();
-            return $"skills@{SkillsCliClient.Version}:{Name}:{SkillFolderHash}:{digest}";
-        }
+        var fields = string.Join('\n', Name, Source, SourceUrl, SourceType, Ref, SkillPath, SkillFolderHash);
+        var digest = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(fields))).ToLowerInvariant();
+        return $"skills@{providerVersion}:{Name}:{SkillFolderHash}:{digest}";
     }
+
+    // True when the recorded evidence was written for this entry by the current pin or a previous one.
+    public bool MatchesRecorded(string? recordedProviderVersion, string recordedEvidence)
+        => SkillsCliClient.IsKnownVersion(recordedProviderVersion)
+           && string.Equals(EvidenceFor(recordedProviderVersion!), recordedEvidence, StringComparison.Ordinal);
 
     private static bool IsCommit(string value)
         => value.Length == 40 && value.All(static character => Uri.IsHexDigit(character));
