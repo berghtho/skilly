@@ -126,7 +126,7 @@ public sealed class ApmGlobalState(string home)
         }
 
         var lockVersion = Scalar(root, "lockfile_version");
-        if (lockVersion is not "1" and not "2")
+        if (lockVersion is not "1" and not "2" and not "4")
         {
             throw new ProviderFailure($"APM lockfile version '{lockVersion ?? "missing"}' is unsupported.");
         }

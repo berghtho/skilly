@@ -11,7 +11,7 @@ public sealed class LiveApmFactAttribute : FactAttribute
     public LiveApmFactAttribute()
     {
         if (!string.Equals(Environment.GetEnvironmentVariable("SKILLY_RUN_LIVE_APM_TESTS"), "1", StringComparison.Ordinal))
-            Skip = "Set SKILLY_RUN_LIVE_APM_TESTS=1 and a live source or mutable fixture template after pinning Microsoft apm-cli 0.28.0 and satisfying network/auth prerequisites.";
+            Skip = "Set SKILLY_RUN_LIVE_APM_TESTS=1 and a live source or mutable fixture template after installing Microsoft apm-cli 0.40.2 and satisfying network/auth prerequisites.";
     }
 }
 
@@ -37,7 +37,7 @@ public sealed class LiveApmPreReleaseTests
             var log = new RollingLog(Path.Combine(root, "logs"));
             var state = new StateStore(log, Path.Combine(root, "state", "state.json"));
             var client = new ApmClient(new ProcessRunner(log, environment));
-            Assert.Equal("0.28.0", client.RequireSupportedVersion());
+            Assert.Equal("0.40.2", client.RequireSupportedVersion());
             var provider = new ApmProvider(client, state, log, home);
             var inspection = provider.Inspect(fixture.Source).ValueOrThrow();
             provider.Install(inspection, [inspection.Skills[0]]).ValueOrThrow();
