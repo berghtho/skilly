@@ -705,7 +705,8 @@ public sealed class MainViewModel : INotifyPropertyChanged
         }
         SetStatus(
             $"Inventory refreshed: {snapshot.Entries.Count} installation(s), "
-            + $"{snapshot.AttentionCount} need attention. Read-only scan; nothing changed.");
+            + $"{snapshot.AttentionCount} need attention. Read-only scan; nothing changed."
+            + string.Concat(snapshot.SetupProblems.Select(static setup => $" {setup.Harness} setup problem: {setup.Problem}")));
     }
 
     private List<InventoryRow> _allRows = [];

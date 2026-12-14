@@ -145,7 +145,11 @@ public sealed class HeadlessRunner(HeadlessProviders providers, RollingLog log, 
             }
 
             Save();
-            var problems = providers.Scan().Entries.SelectMany(HarnessProblems).ToList();
+            var rescan = providers.Scan();
+            var problems = rescan.SetupProblems
+                .Select(static setup => new HeadlessHarnessProblem($"({setup.Harness} setup)", setup.Path, setup.Harness.ToString(), setup.Problem))
+                .Concat(rescan.Entries.SelectMany(HarnessProblems))
+                .ToList();
             foreach (var problem in problems)
                 log.Error($"Headless harness problem: {problem.Skill} ({problem.Root}) {problem.Problem}");
 
