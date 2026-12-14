@@ -1061,8 +1061,8 @@ public sealed class SkillsCliProvider(
     private static string ResolveLockPath(string userHome)
         => SkillsCliLock.ResolvePath(userHome);
 
-    private static bool PathsEqual(string left, string right)
-        => string.Equals(
+    private static bool PathsEqual(string? left, string right)
+        => left is not null && string.Equals(
             Path.GetFullPath(left).TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar),
             Path.GetFullPath(right).TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar),
             StringComparison.OrdinalIgnoreCase);
