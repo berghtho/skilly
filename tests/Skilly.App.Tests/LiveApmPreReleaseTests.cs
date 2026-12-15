@@ -11,7 +11,7 @@ public sealed class LiveApmFactAttribute : FactAttribute
     public LiveApmFactAttribute()
     {
         if (!string.Equals(Environment.GetEnvironmentVariable("SKILLY_RUN_LIVE_APM_TESTS"), "1", StringComparison.Ordinal))
-            Skip = "Set SKILLY_RUN_LIVE_APM_TESTS=1 and a live source or mutable fixture template after installing Microsoft apm-cli 0.40.2 and satisfying network/auth prerequisites.";
+            Skip = "Set SKILLY_RUN_LIVE_APM_TESTS=1 and a live source or mutable fixture template after installing Microsoft apm-cli 0.40.3 and satisfying network/auth prerequisites.";
     }
 }
 
@@ -23,6 +23,7 @@ public sealed class LiveApmPreReleaseTests
     {
         var root = Path.Combine(Path.GetTempPath(), "sla-" + Guid.NewGuid().ToString("N")[..8]);
         var home = Path.Combine(root, "home");
+        var apmHome = Path.Combine(root, "apm-home");
         Directory.CreateDirectory(home);
         try
         {
@@ -31,15 +32,17 @@ public sealed class LiveApmPreReleaseTests
             {
                 ["USERPROFILE"] = home,
                 ["HOME"] = home,
+                ["APM_HOME"] = apmHome,
                 ["CLAUDE_CONFIG_DIR"] = Path.Combine(home, ".claude"),
                 ["APM_PROGRESS"] = "never",
             };
             var log = new RollingLog(Path.Combine(root, "logs"));
             var state = new StateStore(log, Path.Combine(root, "state", "state.json"));
             var client = new ApmClient(new ProcessRunner(log, environment));
-            Assert.Equal("0.40.2", client.RequireSupportedVersion());
-            var provider = new ApmProvider(client, state, log, home);
+            Assert.Equal("0.40.3", client.RequireSupportedVersion());
+            var provider = new ApmProvider(client, state, log, home, apmHome);
             var inspection = provider.Inspect(fixture.Source).ValueOrThrow();
+            Assert.False(Directory.Exists(apmHome));
             provider.Install(inspection, [inspection.Skills[0]]).ValueOrThrow();
             var record = Assert.Single(state.Load().Records);
             Assert.True(Junction.IsJunctionTo(record.IntendedClaudeJunctionPath!, record.CanonicalPath));

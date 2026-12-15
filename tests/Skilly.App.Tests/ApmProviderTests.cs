@@ -15,10 +15,11 @@ public sealed class ApmProviderFixture : IDisposable
 {
     private readonly Dictionary<string, string?> _environment;
 
-    public ApmProviderFixture(Action<SkillyState>? beforeStateSave = null)
+    public ApmProviderFixture(Action<SkillyState>? beforeStateSave = null, string apmHome = ".apm")
     {
         Root = Path.Combine(Path.GetTempPath(), "skilly-apm-" + Guid.NewGuid().ToString("N"));
         Home = Path.Combine(Root, "home");
+        ApmHome = Path.Combine(Home, apmHome);
         SourceRoot = Path.Combine(Root, "source");
         StatePath = Path.Combine(Root, "local-app-data", "Skilly", "state.json");
         InvocationsPath = Path.Combine(Root, "invocations.jsonl");
@@ -31,6 +32,7 @@ public sealed class ApmProviderFixture : IDisposable
         {
             ["USERPROFILE"] = Home,
             ["HOME"] = Home,
+            ["APM_HOME"] = ApmHome,
             ["CLAUDE_CONFIG_DIR"] = Path.Combine(Home, ".claude"),
             ["FAKE_APM_SOURCE_ROOT"] = SourceRoot,
             ["FAKE_APM_SOURCE"] = Source,
@@ -41,12 +43,13 @@ public sealed class ApmProviderFixture : IDisposable
         Log = new RollingLog(LogDirectory);
         StateStore = new StateStore(Log, StatePath, beforeStateSave);
         Client = new ApmClient(new ProcessRunner(Log, _environment), fake);
-        Provider = new ApmProvider(Client, StateStore, Log, Home);
+        Provider = new ApmProvider(Client, StateStore, Log, Home, ApmHome);
     }
 
     public const string Source = "https://github.com/acme/apm-library.git";
     public string Root { get; }
     public string Home { get; }
+    public string ApmHome { get; }
     public string SourceRoot { get; }
     public string StatePath { get; }
     public string InvocationsPath { get; }
@@ -55,8 +58,8 @@ public sealed class ApmProviderFixture : IDisposable
     public StateStore StateStore { get; }
     public ApmClient Client { get; }
     public ApmProvider Provider { get; }
-    public string ManifestPath => Path.Combine(Home, ".apm", "apm.yml");
-    public string LockPath => Path.Combine(Home, ".apm", "apm.lock.yaml");
+    public string ManifestPath => Path.Combine(ApmHome, "apm.yml");
+    public string LockPath => Path.Combine(ApmHome, "apm.lock.yaml");
     public string Canonical(string name) => Path.Combine(Home, ".agents", "skills", name);
     public string Claude(string name) => Path.Combine(Home, ".claude", "skills", name);
 
@@ -79,6 +82,33 @@ public sealed class ApmProviderFixture : IDisposable
 
 public sealed class ApmProviderTests
 {
+    [Fact]
+    public void A_custom_APM_HOME_is_used_for_managed_Skills_and_left_alone_by_inspection()
+    {
+        using var fixture = new ApmProviderFixture(apmHome: "custom-apm");
+        var inspection = fixture.Provider.Inspect(ApmProviderFixture.Source).ValueOrThrow();
+        Assert.False(Directory.Exists(fixture.ApmHome));
+
+        fixture.Provider.Install(inspection, [inspection.Skills[0]]).ValueOrThrow();
+        Assert.True(File.Exists(fixture.LockPath));
+        Assert.False(Directory.Exists(Path.Combine(fixture.Home, ".apm")));
+        var record = Assert.Single(fixture.StateStore.Load().Records);
+        Assert.Equal(UpdateStatus.Current, fixture.Provider.Check(record).ValueOrThrow().Status);
+
+        fixture.Provider.Uninstall(record).ValueOrThrow();
+        Assert.Empty(fixture.StateStore.Load().Records);
+    }
+
+    [Theory]
+    [InlineData(null, @"C:\Users\me\.apm")]
+    [InlineData(" ", @"C:\Users\me\.apm")]
+    [InlineData(@"D:\apm", @"D:\apm")]
+    [InlineData("~", @"C:\Users\me")]
+    [InlineData(@"~\state\apm", @"C:\Users\me\state\apm")]
+    [InlineData("~/state/apm", @"C:\Users\me\state\apm")]
+    public void APM_HOME_resolves_to_the_folder_APM_uses(string? configured, string expected)
+        => Assert.Equal(expected, ApmGlobalState.ResolveRoot(@"C:\Users\me", configured));
+
     [Fact]
     public void Apm_0_40_lockfile_version_4_supports_install_check_and_uninstall()
     {

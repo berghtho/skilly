@@ -312,7 +312,7 @@ public sealed class InventoryScanner
             }
         }
 
-        var apm = new ApmGlobalState(home);
+        var apm = new ApmGlobalState(ApmGlobalState.ResolveRoot(home));
         if (!File.Exists(apm.ManifestPath) || !File.Exists(apm.LockPath)) yield break;
         IReadOnlyList<ApmDependencyEvidence> dependencies;
         try { dependencies = apm.Read(); }

@@ -15,8 +15,8 @@ public sealed class ApmProvider(
     string? apmHome = null)
 {
     private const string PendingOwner = "microsoft/apm:apm-cli";
-    private readonly ApmGlobalState _apm = new(apmHome is null ? home : Path.GetDirectoryName(apmHome)!);
-    private readonly string _apmRoot = apmHome ?? Path.Combine(home, ".apm");
+    private readonly string _apmRoot = apmHome ?? ApmGlobalState.ResolveRoot(home);
+    private readonly ApmGlobalState _apm = new(apmHome ?? ApmGlobalState.ResolveRoot(home));
 
     public ProviderReadiness GetReadiness() => client.GetReadiness();
     public bool RecoveryRequired => stateStore.RecoveryRequired || TryLoadPending() is not null;
@@ -37,7 +37,7 @@ public sealed class ApmProvider(
             var environment = IsolatedEnvironment(temporaryRoot);
             var process = client.Install(source, [], environment);
             ApmClient.RequireExit(process, "Isolated APM source inspection");
-            var isolatedApm = new ApmGlobalState(temporaryRoot);
+            var isolatedApm = new ApmGlobalState(ApmGlobalState.DefaultRoot(temporaryRoot));
             var canonicalRoot = Path.Combine(temporaryRoot, ".agents", "skills");
             var claudeRoot = Path.Combine(temporaryRoot, ".claude", "skills");
             if (Directory.Exists(claudeRoot) && Directory.EnumerateFileSystemEntries(claudeRoot).Any())
@@ -164,7 +164,7 @@ public sealed class ApmProvider(
             }
             if (!subset || selections.Count > 0)
                 ApmClient.RequireExit(client.Install(record.Provenance.OriginalReference, selections, IsolatedEnvironment(root)), "Isolated APM update preview acquisition");
-            var isolated = new ApmGlobalState(root);
+            var isolated = new ApmGlobalState(ApmGlobalState.DefaultRoot(root));
             var canonical = Path.Combine(root, ".agents", "skills");
             var claude = Path.Combine(root, ".claude", "skills");
             if (Directory.Exists(claude) && Directory.EnumerateFileSystemEntries(claude).Any())
@@ -1021,7 +1021,7 @@ public sealed class ApmProvider(
             var selections = records.Select(static record => record.Provenance.ProviderSkillName)
                 .Where(static name => !string.IsNullOrWhiteSpace(name)).Select(static name => name!).ToList();
             ApmClient.RequireExit(client.Install(source, selections, IsolatedEnvironment(temporaryRoot)), "Isolated APM Managed Reinstall acquisition");
-            var isolatedApm = new ApmGlobalState(temporaryRoot);
+            var isolatedApm = new ApmGlobalState(ApmGlobalState.DefaultRoot(temporaryRoot));
             var canonicalRoot = Path.Combine(temporaryRoot, ".agents", "skills");
             var claudeRoot = Path.Combine(temporaryRoot, ".claude", "skills");
             if (Directory.Exists(claudeRoot) && Directory.EnumerateFileSystemEntries(claudeRoot).Any())
@@ -1176,6 +1176,8 @@ public sealed class ApmProvider(
             ["USERPROFILE"] = root,
             ["HOME"] = root,
             ["CLAUDE_CONFIG_DIR"] = Path.Combine(root, ".claude"),
+            // An inherited APM_HOME would send the isolated install to the user's real APM state.
+            ["APM_HOME"] = ApmGlobalState.DefaultRoot(root),
             ["APM_PROGRESS"] = "never",
         };
 
