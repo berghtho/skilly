@@ -22,7 +22,8 @@ if (Environment.GetEnvironmentVariable("FAKE_APM_FAIL_OPERATION") == operation)
     return 19;
 }
 var home = Environment.GetEnvironmentVariable("HOME") ?? Environment.GetEnvironmentVariable("USERPROFILE")!;
-var apmRoot = Path.Combine(home, ".apm");
+// Since 0.36, APM_HOME is the single root for APM-owned user state; HOME only locates the deployed Skills.
+var apmRoot = Environment.GetEnvironmentVariable("APM_HOME") is { Length: > 0 } apmHome ? apmHome : Path.Combine(home, ".apm");
 var canonicalRoot = Path.Combine(home, ".agents", "skills");
 var sourceRoot = Environment.GetEnvironmentVariable("FAKE_APM_SOURCE_ROOT")!;
 var source = Environment.GetEnvironmentVariable("FAKE_APM_SOURCE") ?? "https://github.com/acme/apm-library.git";

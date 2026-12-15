@@ -95,14 +95,28 @@ public sealed record ApmDependencyEvidence(
     public string Evidence => $"microsoft/apm:{Identity}:{Revision}:{ManifestHash}:{LockHash}";
 }
 
-public sealed class ApmGlobalState(string home)
+public sealed class ApmGlobalState(string rootPath)
 {
     private static readonly IDeserializer Deserializer = new DeserializerBuilder().Build();
 
-    public string RootPath { get; } = Path.Combine(home, ".apm");
+    public string RootPath { get; } = rootPath;
     public string ManifestPath => Path.Combine(RootPath, "apm.yml");
     public string LockPath => Path.Combine(RootPath, "apm.lock.yaml");
     public string ModulesPath => Path.Combine(RootPath, "apm_modules");
+
+    public static string DefaultRoot(string home) => Path.Combine(home, ".apm");
+
+    public static string ResolveRoot(string home) => ResolveRoot(home, Environment.GetEnvironmentVariable("APM_HOME"));
+
+    // Since 0.36, APM keeps all of its user state directly in APM_HOME when that is set, and expands a leading "~".
+    public static string ResolveRoot(string home, string? configured)
+    {
+        if (string.IsNullOrWhiteSpace(configured)) return DefaultRoot(home);
+        if (configured == "~") return home;
+        return configured.StartsWith("~/", StringComparison.Ordinal) || configured.StartsWith(@"~\", StringComparison.Ordinal)
+            ? Path.GetFullPath(configured[2..], home)
+            : Path.GetFullPath(configured);
+    }
 
     public IReadOnlyList<ApmDependencyEvidence> Read()
     {
