@@ -86,6 +86,16 @@ switch (operation)
 static void WriteOutdated(string package, string current, string latest, string status, string? mode)
 {
     if (mode == "rich") Console.WriteLine($"│ {package} │ {current} │ {latest} │ {status} │ git branch │");
+    // APM 0.37 and newer draw tables in ASCII, and wrap long package names at 80 columns unless COLUMNS is set.
+    else if (mode == "ascii")
+    {
+        var wide = int.TryParse(Environment.GetEnvironmentVariable("COLUMNS"), out var columns) && columns >= 200;
+        var split = wide ? package.Length : package.Length / 2;
+        Console.WriteLine("| Package | Current | Latest | Status | Source |");
+        Console.WriteLine("|---------+---------+--------+--------+--------|");
+        Console.WriteLine($"| {package[..split]} | {current} | {latest} | {status} | git branch |");
+        if (!wide) Console.WriteLine($"| {package[split..]} |  |  |  |  |");
+    }
     else Console.WriteLine($"{package} {current} {latest} {status} git branch");
 }
 
