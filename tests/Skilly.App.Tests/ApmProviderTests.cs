@@ -374,6 +374,99 @@ public sealed class ApmProviderTests
     }
 
     [Theory]
+    [InlineData("up-to-date", UpdateStatus.Current)]
+    [InlineData("outdated", UpdateStatus.UpdateAvailable)]
+    [InlineData("unknown", UpdateStatus.SourceUnavailable)]
+    [InlineData("not-comparable", UpdateStatus.SourceUnavailable)]
+    [InlineData("skipped", UpdateStatus.SourceUnavailable)]
+    public void Check_on_APM_0_42_uses_JSON_and_uses_the_matching_lock_key(string status, UpdateStatus expected)
+    {
+        using var fixture = new ApmProviderFixture();
+        fixture.Set("FAKE_APM_VERSION", "0.42.0");
+        var inspection = fixture.Provider.Inspect(ApmProviderFixture.Source).ValueOrThrow();
+        fixture.Provider.Install(inspection, [inspection.Skills[0]]).ValueOrThrow();
+        var record = Assert.Single(fixture.StateStore.Load().Records);
+        var before = PayloadHasher.HashFolder(record.CanonicalPath);
+        var manifest = File.ReadAllText(fixture.ManifestPath);
+        var locked = File.ReadAllText(fixture.LockPath);
+        fixture.Set("FAKE_APM_OUTDATED_JSON", OutdatedJson([
+            OutdatedPackage("gitlab.example/acme/apm-library", "outdated"),
+            OutdatedPackage("local:[local-path]", "skipped"),
+            OutdatedPackage("acme/apm-library", status),
+        ]));
+
+        var check = fixture.Provider.Check(record).ValueOrThrow();
+
+        Assert.Equal(expected, check.Status);
+        Assert.Equal(before, PayloadHasher.HashFolder(record.CanonicalPath));
+        Assert.Equal(manifest, File.ReadAllText(fixture.ManifestPath));
+        Assert.Equal(locked, File.ReadAllText(fixture.LockPath));
+        Assert.True(Junction.IsJunctionTo(record.IntendedClaudeJunctionPath!, record.CanonicalPath));
+        Assert.Contains(fixture.Invocations(), args => args.SequenceEqual(["outdated", "--global", "--format", "json"]));
+        Assert.DoesNotContain(fixture.Invocations(), args => args.SequenceEqual(["outdated", "--global"]));
+    }
+
+    [Theory]
+    [InlineData("bad-json")]
+    [InlineData("schema")]
+    [InlineData("scope")]
+    [InlineData("command")]
+    [InlineData("ok")]
+    [InlineData("missing")]
+    [InlineData("duplicate")]
+    [InlineData("future-status")]
+    [InlineData("exit")]
+    public void Check_on_APM_0_42_rejects_unusable_JSON_without_falling_back_to_text(string scenario)
+    {
+        using var fixture = new ApmProviderFixture();
+        fixture.Set("FAKE_APM_VERSION", "0.42.0");
+        var inspection = fixture.Provider.Inspect(ApmProviderFixture.Source).ValueOrThrow();
+        fixture.Provider.Install(inspection, [inspection.Skills[0]]).ValueOrThrow();
+        var record = Assert.Single(fixture.StateStore.Load().Records);
+        var row = OutdatedPackage("acme/apm-library", "up-to-date");
+        fixture.Set("FAKE_APM_OUTDATED_JSON", scenario switch
+        {
+            "bad-json" => "All dependencies are up-to-date",
+            "schema" => OutdatedJson([row], schema: 2),
+            "scope" => OutdatedJson([row], scope: "project"),
+            "command" => OutdatedJson([row], command: "update"),
+            "ok" => OutdatedJson([row], ok: false),
+            "missing" => OutdatedJson([OutdatedPackage("gitlab.example/acme/apm-library", "up-to-date")]),
+            "duplicate" => OutdatedJson([row, row]),
+            "future-status" => OutdatedJson([OutdatedPackage("acme/apm-library", "unrecognized")]),
+            _ => OutdatedJson([row]),
+        });
+        if (scenario == "exit") fixture.Set("FAKE_APM_FAIL_OPERATION", "outdated");
+
+        var check = fixture.Provider.Check(record);
+
+        Assert.False(check.Succeeded);
+        if (scenario == "exit") Assert.Contains("exit code 19", check.Diagnostics);
+        Assert.Single(fixture.Invocations(), args => args.FirstOrDefault() == "outdated");
+        Assert.Contains(fixture.Invocations(), args => args.SequenceEqual(["outdated", "--global", "--format", "json"]));
+    }
+
+    private static string OutdatedJson(object[] packages, int schema = 1, string scope = "user", string command = "outdated", bool ok = true)
+        => JsonSerializer.Serialize(new
+        {
+            schema_version = schema,
+            command,
+            apm_version = "0.42.0",
+            ok,
+            data = new { scope, coverage = new { complete = false }, packages },
+        });
+
+    private static object OutdatedPackage(string key, string status) => new
+    {
+        package = "acme/apm-library",
+        lock_key = key,
+        status,
+        current = status == "skipped" ? null : "v1.0.0",
+        wanted = "v1.1.0",
+        latest = status is "up-to-date" or "outdated" ? "v1.2.0" : null,
+    };
+
+    [Theory]
     [InlineData("0.27.9", false)]
     [InlineData("0.28.0", true)]
     [InlineData("1.0.0", true)]

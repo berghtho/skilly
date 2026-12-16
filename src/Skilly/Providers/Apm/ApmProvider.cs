@@ -94,16 +94,19 @@ public sealed class ApmProvider(
         try
         {
             var checkClient = cancellationToken.CanBeCanceled ? client.WithCancellation(cancellationToken) : client;
-            checkClient.RequireSupportedVersion();
+            var version = Version.Parse(checkClient.RequireSupportedVersion());
+            var json = version >= ApmClient.OutdatedJsonMinimumVersion;
             var current = RequireManagedRecord(record.InstallationId);
             VerifyAllManagedApmState(stateStore.Load());
             var before = ReadOnlyFingerprint();
-            var process = checkClient.Outdated();
-            var rows = checkClient.ParseOutdated(process);
+            var process = checkClient.Outdated(json);
+            var identity = current.Provenance.Repository;
+            IReadOnlyList<ApmOutdatedRow> rows = json
+                ? [ApmClient.ParseOutdatedJson(process, identity)]
+                : checkClient.ParseOutdated(process);
             if (!string.Equals(before, ReadOnlyFingerprint(), StringComparison.Ordinal))
                 throw new ProviderFailure("APM outdated changed manifest, lock, payload, or Harness Exposures; Check failed closed.");
-            var identity = current.Provenance.Repository;
-            var matches = rows.Where(row => IdentityMatches(row.Package, identity)).ToList();
+            var matches = json ? rows : rows.Where(row => IdentityMatches(row.Package, identity)).ToList();
             if (matches.Count == 0)
             {
                 if (rows.Count != 0) throw new ProviderFailure($"APM outdated output did not contain exactly one row for '{identity}' (parsed: {string.Join(", ", rows.Select(row => row.Package))}).");
@@ -118,7 +121,7 @@ public sealed class ApmProvider(
             {
                 "up-to-date" => UpdateStatus.Current,
                 "outdated" => UpdateStatus.UpdateAvailable,
-                "unknown" => UpdateStatus.SourceUnavailable,
+                "unknown" or "not-comparable" or "skipped" => UpdateStatus.SourceUnavailable,
                 _ => throw new ProviderFailure($"APM outdated returned unsupported status '{row.Status}'."),
             };
             return ProviderResult<CheckResult>.Success(
