@@ -41,6 +41,12 @@ switch (operation)
         Console.WriteLine($"Installed {selected.Count} skill(s)");
         return 0;
     case "outdated":
+        if (arguments.SequenceEqual(["outdated", "--global", "--format", "json"]))
+        {
+            Console.Error.WriteLine("checking managed dependencies");
+            Console.WriteLine(Environment.GetEnvironmentVariable("FAKE_APM_OUTDATED_JSON") ?? "no JSON fixture set");
+            return 0;
+        }
         if (!arguments.SequenceEqual(["outdated", "--global"])) return 2;
         if (Environment.GetEnvironmentVariable("FAKE_APM_BAD_OUTDATED") == "1")
         {
