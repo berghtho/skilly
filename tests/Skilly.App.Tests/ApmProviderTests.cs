@@ -361,6 +361,8 @@ public sealed class ApmProviderTests
         fixture.Set("FAKE_APM_OUTDATED_MODE", "rich");
         fixture.WriteSkill("alpha", "Rich table change.", "\nrich\n");
         Assert.Equal(UpdateStatus.UpdateAvailable, fixture.Provider.Check(record).ValueOrThrow().Status);
+        fixture.Set("FAKE_APM_OUTDATED_MODE", "ascii");
+        Assert.Equal(UpdateStatus.UpdateAvailable, fixture.Provider.Check(record).ValueOrThrow().Status);
         fixture.Set("FAKE_APM_OUTDATED_MODE", null);
         fixture.Set("FAKE_APM_BAD_OUTDATED", "1");
         Assert.Contains("unrecognized output", fixture.Provider.Check(record).Diagnostics);

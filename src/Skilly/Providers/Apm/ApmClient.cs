@@ -48,7 +48,9 @@ public sealed class ApmClient(ProcessRunner runner, string executable = "apm.exe
         return Run(arguments, TimeSpan.FromMinutes(10), environment);
     }
 
-    public ProcessResult Outdated() => Run(["outdated", "--global"], TimeSpan.FromMinutes(5));
+    // APM wraps its table at 80 columns when redirected, which splits long package names across rows.
+    public ProcessResult Outdated()
+        => Run(["outdated", "--global"], TimeSpan.FromMinutes(5), new Dictionary<string, string?> { ["COLUMNS"] = "400" });
 
     public ProcessResult Update(string package)
         => Run(["update", "--global", package, "--yes", "--target", "copilot"], TimeSpan.FromMinutes(10));
@@ -66,9 +68,10 @@ public sealed class ApmClient(ProcessRunner runner, string executable = "apm.exe
             var trimmed = line.Trim();
             if (trimmed.Contains("All dependencies are up-to-date", StringComparison.Ordinal)
                 || trimmed.Contains("No remote dependencies to check", StringComparison.Ordinal)) continue;
-            if (trimmed.Contains('│'))
+            // APM draws table borders with '│' before 0.37 and with '|' since.
+            if (trimmed.StartsWith('│') || trimmed.StartsWith('|'))
             {
-                var columns = trimmed.Split('│', StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries);
+                var columns = trimmed.Split(['│', '|'], StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries);
                 if (columns.Length >= 4 && columns[3] is "up-to-date" or "outdated" or "unknown")
                 {
                     rows.Add(new ApmOutdatedRow(columns[0], columns[1], columns[2], columns[3]));
